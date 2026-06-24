@@ -1,0 +1,29 @@
+{
+  "Files": [
+    {
+      "Id": "C:\\Users\\Lenovo\\Desktop\\vulnerability remedation dot-net-application\\OWASPDotNetLab\\wwwroot\\css\\site.css",
+      "PackagePath": "staticwebassets\\css\\site.css"
+    },
+    {
+      "Id": "C:\\Users\\Lenovo\\Desktop\\vulnerability remedation dot-net-application\\OWASPDotNetLab\\wwwroot\\uploads\\.gitkeep",
+      "PackagePath": "staticwebassets\\uploads\\.gitkeep"
+    },
+    {
+      "Id": "obj\\Debug\\net8.0\\staticwebassets\\msbuild.OWASPDotNetLab.Microsoft.AspNetCore.StaticWebAssets.props",
+      "PackagePath": "build\\Microsoft.AspNetCore.StaticWebAssets.props"
+    },
+    {
+      "Id": "obj\\Debug\\net8.0\\staticwebassets\\msbuild.build.OWASPDotNetLab.props",
+      "PackagePath": "build\\OWASPDotNetLab.props"
+    },
+    {
+      "Id": "obj\\Debug\\net8.0\\staticwebassets\\msbuild.buildMultiTargeting.OWASPDotNetLab.props",
+      "PackagePath": "buildMultiTargeting\\OWASPDotNetLab.props"
+    },
+    {
+      "Id": "obj\\Debug\\net8.0\\staticwebassets\\msbuild.buildTransitive.OWASPDotNetLab.props",
+      "PackagePath": "buildTransitive\\OWASPDotNetLab.props"
+    }
+  ],
+  "ElementsToRemove": []
+}
