@@ -14,6 +14,7 @@ namespace OWASPDotNetLab.Data
         public DbSet<User> Users { get; set; }
         public DbSet<Product> Products { get; set; }
         public DbSet<Comment> Comments { get; set; }
+        public DbSet<UploadedFile> UploadedFiles { get; set; } // FIX R-001
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
@@ -22,6 +23,7 @@ namespace OWASPDotNetLab.Data
             modelBuilder.Entity<User>().Property(u => u.Id).ValueGeneratedNever();
             modelBuilder.Entity<Product>().Property(p => p.Id).ValueGeneratedNever();
             modelBuilder.Entity<Comment>().Property(c => c.Id).ValueGeneratedNever();
+            modelBuilder.Entity<UploadedFile>().Property(f => f.Id).ValueGeneratedNever();
         }
     }
 }

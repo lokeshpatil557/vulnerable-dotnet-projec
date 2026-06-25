@@ -135,3 +135,15 @@ C:\Users\Lenovo\Desktop\vulnerability remedation dot-net-application\OWASPDotNet
 C:\Users\Lenovo\Desktop\vulnerability remedation dot-net-application\OWASPDotNetLab\obj\Debug\net8.0\OWASPDotNetLab.pdb
 C:\Users\Lenovo\Desktop\vulnerability remedation dot-net-application\OWASPDotNetLab\obj\Debug\net8.0\OWASPDotNetLab.genruntimeconfig.cache
 C:\Users\Lenovo\Desktop\vulnerability remedation dot-net-application\OWASPDotNetLab\obj\Debug\net8.0\ref\OWASPDotNetLab.dll
+C:\Users\Lenovo\Desktop\vulnerability remedation dot-net-application\OWASPDotNetLab\bin\Debug\net8.0\packages.lock.json
+C:\Users\Lenovo\Desktop\vulnerability remedation dot-net-application\OWASPDotNetLab\bin\Debug\net8.0\Microsoft.AspNetCore.Cryptography.Internal.dll
+C:\Users\Lenovo\Desktop\vulnerability remedation dot-net-application\OWASPDotNetLab\bin\Debug\net8.0\Microsoft.AspNetCore.Cryptography.KeyDerivation.dll
+C:\Users\Lenovo\Desktop\vulnerability remedation dot-net-application\OWASPDotNetLab\bin\Debug\net8.0\Microsoft.AspNetCore.Identity.EntityFrameworkCore.dll
+C:\Users\Lenovo\Desktop\vulnerability remedation dot-net-application\OWASPDotNetLab\bin\Debug\net8.0\Microsoft.Extensions.Caching.Memory.dll
+C:\Users\Lenovo\Desktop\vulnerability remedation dot-net-application\OWASPDotNetLab\bin\Debug\net8.0\Microsoft.Extensions.DependencyInjection.dll
+C:\Users\Lenovo\Desktop\vulnerability remedation dot-net-application\OWASPDotNetLab\bin\Debug\net8.0\Microsoft.Extensions.DependencyInjection.Abstractions.dll
+C:\Users\Lenovo\Desktop\vulnerability remedation dot-net-application\OWASPDotNetLab\bin\Debug\net8.0\Microsoft.Extensions.Identity.Core.dll
+C:\Users\Lenovo\Desktop\vulnerability remedation dot-net-application\OWASPDotNetLab\bin\Debug\net8.0\Microsoft.Extensions.Identity.Stores.dll
+C:\Users\Lenovo\Desktop\vulnerability remedation dot-net-application\OWASPDotNetLab\bin\Debug\net8.0\Microsoft.Extensions.Logging.dll
+C:\Users\Lenovo\Desktop\vulnerability remedation dot-net-application\OWASPDotNetLab\bin\Debug\net8.0\Microsoft.Extensions.Logging.Abstractions.dll
+C:\Users\Lenovo\Desktop\vulnerability remedation dot-net-application\OWASPDotNetLab\bin\Debug\net8.0\Microsoft.Extensions.Options.dll

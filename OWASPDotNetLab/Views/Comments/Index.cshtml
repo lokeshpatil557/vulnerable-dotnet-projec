@@ -5,20 +5,17 @@
 }
 
 <h2>Comments</h2>
-<p class="text-warning">
-    Vulnerable: comments are rendered with <code>Html.Raw(...)</code>.
-    Try submitting a comment containing
-    <code>&lt;script&gt;alert(document.cookie)&lt;/script&gt;</code>.
+<p class="text-muted">
+    Comment bodies are HTML-encoded by Razor automatically; any HTML submitted is
+    displayed as text, not interpreted. The author is bound to your
+    authenticated username server-side (R-016) - posting requires sign-in.
 </p>
 
 <form method="post" action="/Comments/Create" class="mb-4">
-    <div class="mb-2">
-        <label class="form-label">Author</label>
-        <input class="form-control" name="author" />
-    </div>
+    @Html.AntiForgeryToken()
     <div class="mb-2">
         <label class="form-label">Body</label>
-        <textarea class="form-control" name="body" rows="3"></textarea>
+        <textarea class="form-control" name="body" rows="3" maxlength="1024" required></textarea>
     </div>
     <button class="btn btn-primary" type="submit">Post comment</button>
 </form>
@@ -29,10 +26,8 @@
         <div class="card mb-2">
             <div class="card-body">
                 <h6 class="card-subtitle mb-1 text-muted">@c.Author</h6>
-                <div class="card-text">
-                    @* VULNERABILITY: CWE-79 / A03 - Stored XSS via @Html.Raw *@
-                    @Html.Raw(c.Body)
-                </div>
+                @* FIX (F-003): Razor auto-encodes the body; @Html.Raw is no longer used. *@
+                <div class="card-text">@c.Body</div>
             </div>
         </div>
     }

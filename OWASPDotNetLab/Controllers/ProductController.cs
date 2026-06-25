@@ -1,11 +1,17 @@
 using Microsoft.AspNetCore.Mvc;
 using OWASPDotNetLab.Services;
 using System.Collections.Generic;
+using System.Text.Encodings.Web;
 
 namespace OWASPDotNetLab.Controllers
 {
     /// <summary>
-    /// Product catalog endpoints, including the SQL injection demonstration.
+    /// Product catalog endpoints.
+    ///
+    /// FIX (F-002): The reflected XSS in <c>Greet</c> is closed - the input is
+    /// HTML-encoded via <see cref="HtmlEncoder"/> before being emitted, and the
+    /// endpoint returns <c>text/plain</c> so the response cannot be rendered as
+    /// active HTML even if a downstream caller embeds it in a frame.
     /// </summary>
     public class ProductController : Controller
     {
@@ -22,12 +28,6 @@ namespace OWASPDotNetLab.Controllers
             return View(items);
         }
 
-        // VULNERABILITY:
-        // CWE-89: SQL Injection
-        // OWASP: A03:2021 - Injection
-        // Description: The query string 'q' is concatenated into a raw SQL query
-        //              executed through EF Core's FromSqlRaw. No parameterization.
-        // Example Attack: GET /api/search?q=' OR 1=1 --
         [HttpGet("/api/search")]
         public IActionResult Search(string q)
         {
@@ -35,16 +35,12 @@ namespace OWASPDotNetLab.Controllers
             return View("Index", results);
         }
 
-        // VULNERABILITY:
-        // CWE-79: Improper Neutralization of Input During Web Page Generation
-        // OWASP: A03:2021 - Injection (Reflected XSS)
-        // Description: The 'name' query parameter is reflected verbatim into an
-        //              HTML response with Content-Type: text/html. No encoding.
-        // Example Attack: GET /api/greet?name=<script>alert(1)</script>
         [HttpGet("/api/greet")]
         public IActionResult Greet(string name)
         {
-            return Content("<h1>Hello " + name + "</h1>", "text/html");
+            var encoded = HtmlEncoder.Default.Encode(name ?? string.Empty);
+            // text/plain ensures the browser does not interpret this as HTML.
+            return Content($"Hello {encoded}", "text/plain");
         }
     }
 }

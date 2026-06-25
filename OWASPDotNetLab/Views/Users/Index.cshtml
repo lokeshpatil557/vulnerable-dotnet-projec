@@ -1,13 +1,13 @@
-@model IEnumerable<OWASPDotNetLab.Models.User>
+@model IEnumerable<OWASPDotNetLab.Controllers.UserViewModel>
 @{
     Layout = "~/Views/Shared/_Layout.cshtml";
     ViewData["Title"] = "Users";
 }
 
 <h2>Users</h2>
-<p class="text-warning">
-    Vulnerable: passwords are stored and displayed in plaintext. This view
-    exposes the entire user table without authorization.
+<p class="text-muted">
+    The password column has been removed; passwords are stored only as hashes
+    (PBKDF2 with HMAC-SHA256) and are never returned to the client.
 </p>
 
 <table class="table table-striped">
@@ -15,7 +15,6 @@
         <tr>
             <th>Id</th>
             <th>Username</th>
-            <th>Password (plaintext)</th>
             <th>Email</th>
             <th>Role</th>
             <th>Balance</th>
@@ -27,7 +26,6 @@
             <tr>
                 <td>@u.Id</td>
                 <td>@u.Username</td>
-                <td>@u.Password</td>
                 <td>@u.Email</td>
                 <td>@u.Role</td>
                 <td>@u.Balance</td>

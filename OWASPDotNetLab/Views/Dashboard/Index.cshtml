@@ -8,26 +8,23 @@
 
 <div class="row">
     <div class="col-md-6">
-        <h4>Try these endpoints</h4>
+        <h4>Application endpoints</h4>
         <ul>
-            <li><a href="/api/profile/1">/api/profile/1</a> - IDOR / A01</li>
-            <li><a href="/api/user/2">/api/user/2</a> - IDOR / A01</li>
-            <li><a href="/api/search?q=' OR 1=1 --">/api/search?q=' OR 1=1 --</a> - SQLi / A03</li>
-            <li><a href="/api/greet?name=<script>alert(1)</script>">/api/greet?name=...</a> - Reflected XSS / A03</li>
-            <li><a href="/Comments">/Comments</a> - Stored XSS / A03</li>
-            <li><a href="/api/config">/api/config</a> - Sensitive data exposure / A05</li>
-            <li><a href="/api/secrets">/api/secrets</a> - Hardcoded secrets / A07</li>
-            <li><a href="/Vulnerabilities">/Vulnerabilities</a> - Full vulnerability catalog</li>
+            <li><a href="/Dashboard">Dashboard</a></li>
+            <li><a href="/Products">/Products</a> - product catalogue</li>
+            <li><a href="/Comments">/Comments</a> - comments board</li>
+            <li><a href="/Upload">/Upload</a> - file upload</li>
+            <li><a href="/Vulnerabilities">/Vulnerabilities</a> - vulnerability catalog</li>
         </ul>
     </div>
     <div class="col-md-6">
-        <h4>Send these requests</h4>
+        <h4>Secure endpoints</h4>
         <ul>
-            <li>POST /api/transfer fromUserId=1&toUserId=999&amount=999999 - A04</li>
-            <li>POST /Auth/Register with role=ADMIN, balance=999999 - A08</li>
-            <li>POST /api/deserialize with arbitrary JSON - A08</li>
-            <li>POST /upload with shell.aspx - A04 / A05</li>
-            <li>GET /api/fetch?url=http://localhost:5000/api/config - A10</li>
+            <li>POST /Auth/Login - rate-limited</li>
+            <li>POST /Auth/Register - DTO binding, server-controlled role/balance</li>
+            <li>GET /api/profile/{id} - resource-based authorization</li>
+            <li>GET /api/fetch?url= - host allow-list, private-IP blocking</li>
+            <li>POST /api/transfer - admin role, balance validated</li>
         </ul>
     </div>
 </div>

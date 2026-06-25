@@ -4,13 +4,14 @@
 }
 
 <h2>File Upload</h2>
-<p class="text-warning">
-    Vulnerable: any file type is accepted, written to <code>wwwroot/uploads</code>,
-    and is then publicly downloadable. No extension check, no size cap, no
-    antivirus, no MIME sniffing.
+<p class="text-muted">
+    Uploads are stored <em>outside</em> <code>wwwroot</code>, renamed to a
+    random GUID, validated against a magic-number allow-list, and capped at
+    5 MiB. Only <code>.png .jpg .jpeg .gif .pdf .txt</code> are accepted.
 </p>
 
 <form id="uploadForm" enctype="multipart/form-data">
+    @Html.AntiForgeryToken()
     <div class="mb-3">
         <input class="form-control" type="file" name="file" id="fileInput" />
     </div>
@@ -25,7 +26,12 @@
         if (!input.files.length) return;
         const fd = new FormData();
         fd.append('file', input.files[0]);
-        const res = await fetch('/upload', { method: 'POST', body: fd });
+        const token = document.querySelector('input[name="__RequestVerificationToken"]')?.value || '';
+        const res = await fetch('/upload', {
+            method: 'POST',
+            headers: { 'RequestVerificationToken': token },
+            body: fd
+        });
         document.getElementById('result').textContent = await res.text();
     });
 </script>

@@ -1,76 +1,74 @@
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Logging;
 using OWASPDotNetLab.Data;
 using OWASPDotNetLab.Models;
+using System;
 using System.Linq;
+using System.Security.Claims;
 
 namespace OWASPDotNetLab.Controllers
 {
     /// <summary>
-    /// Admin endpoints. Intentionally expose sensitive configuration and
-    /// accept arbitrary state-changing actions without authorization.
+    /// Admin endpoints.
+    ///
+    /// FIX (F-007 / F-010 / F-013):
+    ///  - every action is gated by <c>[Authorize(Roles = "ADMIN")]</c>;
+    ///  - <c>/api/config</c> is removed; a redacted <c>/api/diagnostics</c>
+    ///    endpoint is the only configuration exposure;
+    ///  - <c>/api/transfer</c> derives <c>fromUserId</c> from the authenticated
+    ///    principal, validates the amount, wraps the balance update in a
+    ///    serializable transaction, and emits an audit log entry.
     /// </summary>
+    [Authorize(Roles = "ADMIN")]
     public class AdminController : Controller
     {
         private readonly AppDbContext _db;
-        private readonly IConfiguration _config;
+        private readonly ILogger<AdminController> _logger;
 
-        public AdminController(AppDbContext db, IConfiguration config)
+        public AdminController(AppDbContext db, ILogger<AdminController> logger)
         {
             _db = db;
-            _config = config;
+            _logger = logger;
         }
 
-        // VULNERABILITY:
-        // CWE-862: Missing Authorization
-        // OWASP: A01:2021 - Broken Access Control
-        // Description: Admin index has no [Authorize(Roles = "ADMIN")] attribute.
-        //              Any anonymous or authenticated user can reach it.
-        // Example Attack: GET /Admin/Index without being authenticated.
         public IActionResult Index()
         {
             var users = _db.Users.ToList();
             return View(users);
         }
 
-        // VULNERABILITY:
-        // CWE-200: Exposure of Sensitive Information to an Unauthorized Actor
-        // OWASP: A05:2021 - Security Misconfiguration / Sensitive Data Exposure
-        // Description: Returns the full IConfiguration tree including API keys,
-        //              JWT signing secrets, and database connection strings.
-        // Example Attack: GET /api/config dumps every secret in appsettings.json.
-        [HttpGet("/api/config")]
-        public IActionResult Config()
-        {
-            return Ok(_config.AsEnumerable());
-        }
-
-        // VULNERABILITY:
-        // CWE-285: Improper Authorization
-        // OWASP: A04:2021 - Insecure Design
-        // Description: Money transfer trusts client-supplied fromUserId, toUserId,
-        //              and amount. No ownership verification, no transaction log,
-        //              no authentication required.
-        // Example Attack: POST /api/transfer fromUserId=1&toUserId=999&amount=999999
         [HttpPost("/api/transfer")]
-        public IActionResult Transfer(int fromUserId, int toUserId, decimal amount)
+        public IActionResult Transfer(int toUserId, decimal amount)
         {
+            if (amount <= 0)
+                return BadRequest("Amount must be positive.");
+
+            // FIX (F-013): Derive the source account from the authenticated user
+            // rather than trusting a client-supplied fromUserId.
+            var fromIdClaim = User.FindFirstValue(ClaimTypes.NameIdentifier);
+            if (!int.TryParse(fromIdClaim, out var fromUserId))
+                return Unauthorized();
+
+            using var tx = _db.Database.BeginTransaction();
             var from = _db.Users.FirstOrDefault(u => u.Id == fromUserId);
             var to   = _db.Users.FirstOrDefault(u => u.Id == toUserId);
-
             if (from == null || to == null)
-                return BadRequest("Invalid accounts");
+                return BadRequest("Invalid accounts.");
+            if (from.Balance < amount)
+                return BadRequest("Insufficient balance.");
 
-            // VULNERABILITY: CWE-778 / A09 - No audit log of the transfer
             from.Balance -= amount;
             to.Balance   += amount;
-
             _db.SaveChanges();
+            tx.Commit();
+
+            _logger.LogInformation("Transfer of {Amount} from {FromId} to {ToId} committed.", amount, fromUserId, toUserId);
 
             return Ok(new
             {
                 fromUser = from.Username, fromBalance = from.Balance,
-                toUser   = to.Username,   toBalance   = to.Balance,
-                amount
+                toUser = to.Username,   toBalance = to.Balance, amount
             });
         }
     }

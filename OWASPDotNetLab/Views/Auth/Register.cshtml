@@ -4,28 +4,25 @@
 }
 
 <h2>Register</h2>
-<p class="text-warning">
-    Vulnerable: mass assignment - role and balance are accepted from the request body.
+<p class="text-muted">
+    Mass assignment is blocked: the server controls Role (forced to "USER") and
+    Balance (forced to 0). Only Username, Password, and Email are accepted from
+    the client.
 </p>
 
 <form id="registerForm">
+    @Html.AntiForgeryToken()
     <div class="mb-3">
         <label class="form-label">Username</label>
-        <input class="form-control" name="username" />
+        <input class="form-control" name="username" maxlength="64" minlength="3" required />
     </div>
     <div class="mb-3">
         <label class="form-label">Password</label>
-        <input class="form-control" name="password" />
+        <input class="form-control" name="password" type="password" maxlength="128" minlength="8" required />
     </div>
     <div class="mb-3">
         <label class="form-label">Email</label>
-        <input class="form-control" name="email" />
-    </div>
-    <div class="mb-3 form-check">
-        <input class="form-check-input" type="checkbox" id="exploit" />
-        <label class="form-check-label" for="exploit">
-            Send role=ADMIN and balance=999999 (mass-assignment demo)
-        </label>
+        <input class="form-control" name="email" type="email" maxlength="254" />
     </div>
     <button class="btn btn-primary" type="submit">Register</button>
 </form>
@@ -35,19 +32,17 @@
     document.getElementById('registerForm').addEventListener('submit', async function (e) {
         e.preventDefault();
         const fd = new FormData(e.target);
-        const exploit = document.getElementById('exploit').checked;
         const payload = {
             username: fd.get('username'),
             password: fd.get('password'),
             email: fd.get('email')
         };
-        if (exploit) {
-            payload.role = 'ADMIN';
-            payload.balance = 999999;
-        }
         const res = await fetch('/Auth/Register', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: {
+                'Content-Type': 'application/json',
+                'RequestVerificationToken': document.querySelector('input[name="__RequestVerificationToken"]')?.value || ''
+            },
             body: JSON.stringify(payload)
         });
         document.getElementById('result').textContent = await res.text();

@@ -4,30 +4,24 @@
 }
 
 <h2>Login</h2>
-<p class="text-warning">
-    Vulnerable: passwords compared in plaintext, no lockout, no rate limiting, no MFA.
+<p class="text-muted">
+    Passwords are stored only as PBKDF2 hashes. Login is rate-limited to slow
+    down brute-force attempts.
 </p>
 
 <form method="post" action="/Auth/Login">
+    @Html.AntiForgeryToken()
     <div class="mb-3">
         <label class="form-label">Username</label>
-        <input class="form-control" name="username" autocomplete="off" />
+        <input class="form-control" name="username" autocomplete="off" required />
     </div>
     <div class="mb-3">
         <label class="form-label">Password</label>
-        <input class="form-control" name="password" type="password" autocomplete="off" />
+        <input class="form-control" name="password" type="password" autocomplete="off" required />
     </div>
     <button class="btn btn-primary" type="submit">Login</button>
     <a class="btn btn-link" href="/Auth/Register">Register</a>
 </form>
-
-<hr />
-<h5>Seeded accounts</h5>
-<ul>
-    <li>alice / alice123</li>
-    <li>bob / bob123</li>
-    <li>admin / admin123</li>
-</ul>
 
 @if (!ViewData.ModelState.IsValid)
 {

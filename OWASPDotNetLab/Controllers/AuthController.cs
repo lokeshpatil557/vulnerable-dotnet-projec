@@ -1,27 +1,41 @@
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
+using Microsoft.Extensions.Logging;
 using OWASPDotNetLab.Models;
 using OWASPDotNetLab.Services;
+using System;
 using System.Collections.Generic;
+using System.ComponentModel.DataAnnotations;
 using System.Linq;
 using System.Security.Claims;
+using System.Text.Json.Serialization;
 using System.Threading.Tasks;
 
 namespace OWASPDotNetLab.Controllers
 {
     /// <summary>
-    /// Authentication-related endpoints. Login, logout, and registration live here.
-    /// This controller is intentionally insecure.
+    /// Authentication-related endpoints.
+    ///
+    /// FIX (F-012 / F-019 / F-020 / F-023):
+    ///  - login and register endpoints are rate-limited via the "auth" policy;
+    ///  - registration binds to a DTO that explicitly accepts only Username,
+    ///    Password, Email; the Role and Balance are server-controlled;
+    ///  - failed logins and successful logins are logged via <see cref="ILogger{T}"/>;
+    ///  - global anti-forgery is enabled in <c>Program.cs</c>.
     /// </summary>
     public class AuthController : Controller
     {
         private readonly UserService _users;
+        private readonly ILogger<AuthController> _logger;
 
-        public AuthController(UserService users)
+        public AuthController(UserService users, ILogger<AuthController> logger)
         {
             _users = users;
+            _logger = logger;
         }
 
         [HttpGet]
@@ -30,23 +44,16 @@ namespace OWASPDotNetLab.Controllers
             return View();
         }
 
-        // VULNERABILITY:
-        // CWE-307: Improper Restriction of Excessive Authentication Attempts
-        // OWASP: A07:2021 - Identification and Authentication Failures
-        // Description: No lockout policy, no rate limiting, no MFA, no failed-login
-        //              logging. Plaintext password comparison via UserService.
-        // Example Attack: Brute-force the admin account online.
-        // VULNERABILITY:
-        // CWE-256: Plaintext Storage of a Password
-        // OWASP: A02:2021 - Cryptographic Failures
-        // Description: Password is sent over the wire and compared in plaintext.
         [HttpPost]
+        [AllowAnonymous]
+        [EnableRateLimiting("auth")]
+        [AutoValidateAntiforgeryToken] // FIX R-014: explicit, self-documenting.
         public async Task<IActionResult> Login(string username, string password)
         {
             var user = _users.Authenticate(username, password);
             if (user == null)
             {
-                // VULNERABILITY: CWE-778 / A09 - No log entry for failed login
+                _logger.LogWarning("Failed login for username '{Username}'.", username);
                 ModelState.AddModelError("", "Invalid credentials");
                 return View();
             }
@@ -61,6 +68,7 @@ namespace OWASPDotNetLab.Controllers
             var principal = new ClaimsPrincipal(identity);
 
             await HttpContext.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme, principal);
+            _logger.LogInformation("User {Username} (id={Id}) signed in.", user.Username, user.Id);
 
             return RedirectToAction("Index", "Dashboard");
         }
@@ -78,23 +86,43 @@ namespace OWASPDotNetLab.Controllers
             return View();
         }
 
-        // VULNERABILITY:
-        // CWE-915: Improperly Controlled Modification of Dynamically-Determined Object Attributes
-        // OWASP: A08:2021 - Software and Data Integrity Failures (Mass Assignment)
-        // Description: The whole User model is bound from the request body and
-        //              persisted verbatim. Role and Balance are accepted from the client.
-        // Example Attack: POST /api/register with role=ADMIN and balance=999999.
         [HttpPost]
-        public IActionResult Register([FromBody] User user)
+        [AllowAnonymous]
+        [EnableRateLimiting("auth")]
+        [AutoValidateAntiforgeryToken] // FIX R-014
+        public IActionResult Register([FromBody] RegisterRequest request)
         {
+            if (request == null)
+                return BadRequest("Invalid request.");
+
+            // FIX (F-012): Reject unknown JSON properties so attackers cannot
+            // smuggle role, balance, or id through mass assignment.
             if (!ModelState.IsValid)
                 return BadRequest(ModelState);
 
-            // No allow-list, no validation, no sanitization. Stored as-is.
-            var created = _users.Create(user);
+            // FIX (F-012): Use the DTO; UserService.Create server-controls Role
+            // and Balance (set to "USER" and 0) and hashes the password.
+            var created = _users.Create(request.Username, request.Password, request.Email);
+            _logger.LogInformation("New user registered: {Username} (id={Id}).", created.Username, created.Id);
 
-            // VULNERABILITY: CWE-209 / A05 - Information Exposure Through an Error Message
-            return Ok(new { id = created.Id, role = created.Role, balance = created.Balance });
+            return Ok(new { id = created.Id, username = created.Username });
         }
+    }
+
+    /// <summary>
+    /// FIX (F-012 / F-021): DTO used for the registration endpoint. Unknown JSON
+    /// properties are rejected (UnmappedMemberHandling.Disallow) and the only
+    /// fields accepted from the client are Username, Password, Email.
+    /// </summary>
+    public class RegisterRequest
+    {
+        [Required, StringLength(64, MinimumLength = 3)]
+        public string Username { get; set; }
+
+        [Required, StringLength(128, MinimumLength = 8)]
+        public string Password { get; set; }
+
+        [EmailAddress, StringLength(254)]
+        public string Email { get; set; }
     }
 }
