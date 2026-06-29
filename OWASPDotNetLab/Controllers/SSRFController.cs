@@ -1,19 +1,24 @@
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Configuration;
+using System;
+using System.Linq;
+using System.Net;
 using System.Net.Http;
 using System.Threading.Tasks;
 
 namespace OWASPDotNetLab.Controllers
 {
-    /// <summary>
-    /// Server-side request forgery demonstration endpoint.
-    /// </summary>
+    [Authorize]
     public class SSRFController : Controller
     {
         private readonly IHttpClientFactory _http;
+        private readonly IConfiguration _config;
 
-        public SSRFController(IHttpClientFactory http)
+        public SSRFController(IHttpClientFactory http, IConfiguration config)
         {
             _http = http;
+            _config = config;
         }
 
         public IActionResult Index()
@@ -21,22 +26,70 @@ namespace OWASPDotNetLab.Controllers
             return View();
         }
 
-        // VULNERABILITY:
-        // CWE-918: Server-Side Request Forgery (SSRF)
-        // OWASP: A10:2021 - Server-Side Request Forgery
-        // Description: The caller controls the entire URL passed to HttpClient.
-        //              There is no allow-list, scheme check, or DNS rebinding
-        //              mitigation. Internal hosts and cloud metadata are reachable.
-        // Example Attack: GET /api/fetch?url=http://localhost:5000/api/config
         [HttpGet("/api/fetch")]
         public async Task<IActionResult> Fetch(string url)
         {
             if (string.IsNullOrWhiteSpace(url))
                 return BadRequest("url is required");
 
-            var client = _http.CreateClient();
-            var result = await client.GetStringAsync(url);
-            return Content(result, "text/plain");
+            if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+            {
+                return BadRequest("Only http and https URLs are allowed");
+            }
+
+            if (uri.IsLoopback || IPAddress.TryParse(uri.Host, out _) || uri.HostNameType != UriHostNameType.Dns)
+            {
+                return BadRequest("Loopback, IP literals, and invalid hostnames are not allowed");
+            }
+
+            var allowedHosts = (_config["SSRF:AllowedHosts"] ?? string.Empty)
+                .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            if (!allowedHosts.Contains(uri.Host, StringComparer.OrdinalIgnoreCase))
+            {
+                return BadRequest("Host is not in the allowed list");
+            }
+
+            var addresses = await Dns.GetHostAddressesAsync(uri.Host);
+            if (addresses.Length == 0 || addresses.Any(IsPrivateOrReservedAddress))
+            {
+                return BadRequest("Host resolves to an unsupported network address");
+            }
+
+            var client = _http.CreateClient("SafeFetcher");
+            client.Timeout = TimeSpan.FromSeconds(10);
+            using var request = new HttpRequestMessage(HttpMethod.Get, uri);
+            using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead);
+            response.EnsureSuccessStatusCode();
+
+            var result = await response.Content.ReadAsStringAsync();
+            return Content(result, "text/plain; charset=utf-8");
+        }
+
+        private static bool IsPrivateOrReservedAddress(IPAddress address)
+        {
+            if (IPAddress.IsLoopback(address))
+                return true;
+
+            if (address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork)
+            {
+                var bytes = address.GetAddressBytes();
+                return bytes[0] switch
+                {
+                    10 => true,
+                    127 => true,
+                    169 when bytes[1] == 254 => true,
+                    172 when bytes[1] >= 16 && bytes[1] <= 31 => true,
+                    192 when bytes[1] == 168 => true,
+                    _ => false
+                };
+            }
+
+            if (address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetworkV6)
+            {
+                return IPAddress.IsLoopback(address) || address.IsIPv6LinkLocal || address.IsIPv6SiteLocal || address.IsIPv6Multicast || address.IsIPv6Teredo;
+            }
+
+            return false;
         }
     }
 }

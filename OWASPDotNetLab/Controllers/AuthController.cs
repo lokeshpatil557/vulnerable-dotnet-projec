@@ -2,26 +2,27 @@ using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
+using Microsoft.Extensions.Logging;
 using OWASPDotNetLab.Models;
 using OWASPDotNetLab.Services;
 using System.Collections.Generic;
-using System.Linq;
 using System.Security.Claims;
 using System.Threading.Tasks;
 
 namespace OWASPDotNetLab.Controllers
 {
-    /// <summary>
-    /// Authentication-related endpoints. Login, logout, and registration live here.
-    /// This controller is intentionally insecure.
-    /// </summary>
     public class AuthController : Controller
     {
         private readonly UserService _users;
+        private readonly LoginAttemptTracker _loginAttempts;
+        private readonly ILogger<AuthController> _logger;
 
-        public AuthController(UserService users)
+        public AuthController(UserService users, LoginAttemptTracker loginAttempts, ILogger<AuthController> logger)
         {
             _users = users;
+            _loginAttempts = loginAttempts;
+            _logger = logger;
         }
 
         [HttpGet]
@@ -30,26 +31,35 @@ namespace OWASPDotNetLab.Controllers
             return View();
         }
 
-        // VULNERABILITY:
-        // CWE-307: Improper Restriction of Excessive Authentication Attempts
-        // OWASP: A07:2021 - Identification and Authentication Failures
-        // Description: No lockout policy, no rate limiting, no MFA, no failed-login
-        //              logging. Plaintext password comparison via UserService.
-        // Example Attack: Brute-force the admin account online.
-        // VULNERABILITY:
-        // CWE-256: Plaintext Storage of a Password
-        // OWASP: A02:2021 - Cryptographic Failures
-        // Description: Password is sent over the wire and compared in plaintext.
         [HttpPost]
+        [ValidateAntiForgeryToken]
+        [EnableRateLimiting("LoginPolicy")]
         public async Task<IActionResult> Login(string username, string password)
         {
+            var remoteIp = HttpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+            var ipKey = $"ip:{remoteIp}";
+            var userKey = $"user:{username?.ToLowerInvariant() ?? string.Empty}";
+
+            var ipLocked = _loginAttempts.IsLocked(ipKey, out var ipLockout);
+            var userLocked = _loginAttempts.IsLocked(userKey, out var userLockout);
+            if (ipLocked || userLocked)
+            {
+                _logger.LogWarning("Login throttled for username {Username} from IP {RemoteIp}. IpLockout={IpLockout}, UserLockout={UserLockout}", username, remoteIp, ipLockout, userLockout);
+                return StatusCode(StatusCodes.Status429TooManyRequests, "Too many login attempts. Try again later.");
+            }
+
             var user = _users.Authenticate(username, password);
             if (user == null)
             {
-                // VULNERABILITY: CWE-778 / A09 - No log entry for failed login
+                _loginAttempts.RecordFailure(ipKey);
+                _loginAttempts.RecordFailure(userKey);
+                _logger.LogWarning("Failed login attempt for username {Username} from IP {RemoteIp}", username, remoteIp);
                 ModelState.AddModelError("", "Invalid credentials");
                 return View();
             }
+
+            _loginAttempts.Reset(ipKey);
+            _loginAttempts.Reset(userKey);
 
             var claims = new List<Claim>
             {
@@ -61,7 +71,6 @@ namespace OWASPDotNetLab.Controllers
             var principal = new ClaimsPrincipal(identity);
 
             await HttpContext.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme, principal);
-
             return RedirectToAction("Index", "Dashboard");
         }
 
@@ -78,23 +87,33 @@ namespace OWASPDotNetLab.Controllers
             return View();
         }
 
-        // VULNERABILITY:
-        // CWE-915: Improperly Controlled Modification of Dynamically-Determined Object Attributes
-        // OWASP: A08:2021 - Software and Data Integrity Failures (Mass Assignment)
-        // Description: The whole User model is bound from the request body and
-        //              persisted verbatim. Role and Balance are accepted from the client.
-        // Example Attack: POST /api/register with role=ADMIN and balance=999999.
         [HttpPost]
-        public IActionResult Register([FromBody] User user)
+        public IActionResult Register([FromBody] UserRegistrationRequest request)
         {
             if (!ModelState.IsValid)
                 return BadRequest(ModelState);
 
-            // No allow-list, no validation, no sanitization. Stored as-is.
-            var created = _users.Create(user);
+            if (string.IsNullOrWhiteSpace(request?.Username) || string.IsNullOrWhiteSpace(request?.Password))
+            {
+                return BadRequest("Username and password are required");
+            }
 
-            // VULNERABILITY: CWE-209 / A05 - Information Exposure Through an Error Message
+            var created = _users.Create(new User
+            {
+                Username = request.Username,
+                Password = request.Password,
+                Email = request.Email,
+                Role = "USER"
+            });
+
             return Ok(new { id = created.Id, role = created.Role, balance = created.Balance });
         }
+    }
+
+    public class UserRegistrationRequest
+    {
+        public string Username { get; set; }
+        public string Password { get; set; }
+        public string Email { get; set; }
     }
 }

@@ -9,6 +9,7 @@
 </p>
 
 <form method="post" action="/Auth/Login">
+    @Html.AntiForgeryToken()
     <div class="mb-3">
         <label class="form-label">Username</label>
         <input class="form-control" name="username" autocomplete="off" />

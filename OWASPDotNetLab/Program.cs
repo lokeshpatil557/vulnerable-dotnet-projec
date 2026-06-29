@@ -1,24 +1,16 @@
+using System.Diagnostics;
+using System.Net;
+using System.Net.Http;
+using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using OWASPDotNetLab.Data;
 using OWASPDotNetLab.Services;
 
 var builder = WebApplication.CreateBuilder(args);
 
-// VULNERABILITY:
-// CWE-798: Use of Hard-coded Credentials
-// OWASP: A05:2021 - Security Misconfiguration
-// Description: API key and JWT secret are hardcoded in source. Anyone with
-//              read access to the repo can extract them and forge tokens.
-const string ApiKey = "SUPER_SECRET_API_KEY";
-const string JwtSecret = "HARDCODED_JWT_SECRET";
-
-// VULNERABILITY:
-// CWE-16: Improper Configuration of Operational Settings
-// OWASP: A05:2021 - Security Misconfiguration
-// Description: Development exception page is enabled in production. Detailed
-//              stack traces, query strings, and source code paths are leaked
-//              to attackers via DeveloperExceptionPageMiddleware.
 builder.Services.AddDbContext<AppDbContext>(options =>
     options.UseInMemoryDatabase("OWASPDotNetLab"));
 
@@ -26,34 +18,92 @@ builder.Services.AddScoped<UserService>();
 builder.Services.AddScoped<ProductService>();
 
 builder.Services.AddHttpClient();
+builder.Services.AddMemoryCache();
+builder.Services.AddSingleton<LoginAttemptTracker>();
+
+builder.Services.AddRateLimiter(options =>
+{
+    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    options.OnRejected = async (context, token) =>
+    {
+        context.HttpContext.Response.Headers["Retry-After"] = "60";
+        await Task.CompletedTask;
+    };
+
+    options.AddPolicy("LoginPolicy", context =>
+    {
+        var remoteIp = context.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+        return RateLimitPartition.GetFixedWindowLimiter(remoteIp, _ => new FixedWindowRateLimiterOptions
+        {
+            PermitLimit = 5,
+            Window = TimeSpan.FromMinutes(1),
+            QueueProcessingOrder = QueueProcessingOrder.OldestFirst,
+            QueueLimit = 0
+        });
+    });
+});
+
+builder.Services.AddHttpClient("SafeFetcher").ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler
+{
+    AllowAutoRedirect = false,
+    UseCookies = false,
+    AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate
+});
+
+builder.Services.AddAntiforgery(options =>
+{
+    options.Cookie.HttpOnly = true;
+    options.Cookie.SameSite = SameSiteMode.Strict;
+    options.HeaderName = "X-CSRF-TOKEN";
+});
 
 builder.Services
     .AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
     .AddCookie(options =>
     {
         options.LoginPath = "/Auth/Login";
-        // VULNERABILITY: CWE-614 / A05 - Secure flag is not set on the auth cookie
-        options.Cookie.SecurePolicy = Microsoft.AspNetCore.Http.CookieSecurePolicy.SameAsRequest;
+        options.Cookie.HttpOnly = true;
+        options.Cookie.SecurePolicy = CookieSecurePolicy.Always;
+        options.Cookie.SameSite = SameSiteMode.Lax;
     });
 
+builder.Services.AddAuthorization();
 builder.Services.AddControllersWithViews();
 
 var app = builder.Build();
 
-// VULNERABILITY: CWE-209 / A05 - Developer exception page is always on
-if (app.Environment.IsDevelopment() || true)
+if (app.Environment.IsDevelopment())
 {
     app.UseDeveloperExceptionPage();
 }
 else
 {
-    // VULNERABILITY: CWE-209 - UseExceptionHandler with no error page leaks
-    // verbose exceptions via stack traces in logs.
-    app.UseExceptionHandler("/Home/Error");
+    app.UseExceptionHandler(errorApp =>
+    {
+        errorApp.Run(async context =>
+        {
+            context.Response.StatusCode = StatusCodes.Status500InternalServerError;
+            context.Response.ContentType = "application/json";
+            var traceId = Activity.Current?.Id ?? context.TraceIdentifier;
+            await context.Response.WriteAsJsonAsync(new { traceId, error = "Internal server error" });
+        });
+    });
+    app.UseHsts();
 }
 
+app.Use(async (context, next) =>
+{
+    context.Response.Headers["X-Content-Type-Options"] = "nosniff";
+    context.Response.Headers["X-Frame-Options"] = "DENY";
+    context.Response.Headers["Referrer-Policy"] = "no-referrer";
+    context.Response.Headers["Content-Security-Policy"] = "default-src 'self'; object-src 'none'; base-uri 'self'";
+    await next();
+});
+
+app.UseHttpsRedirection();
 app.UseStaticFiles();
 app.UseRouting();
+app.UseRateLimiter();
 
 app.UseAuthentication();
 app.UseAuthorization();
@@ -62,16 +112,10 @@ app.MapControllerRoute(
     name: "default",
     pattern: "{controller=Auth}/{action=Login}/{id?}");
 
-// Seed the in-memory database with intentionally weak data.
 using (var scope = app.Services.CreateScope())
 {
     var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
     DbSeeder.Seed(db);
 }
-
-// Touch hardcoded secrets so the compiler keeps them; they are still in source
-// and discoverable through the /api/secrets endpoint.
-_ = ApiKey;
-_ = JwtSecret;
 
 app.Run();

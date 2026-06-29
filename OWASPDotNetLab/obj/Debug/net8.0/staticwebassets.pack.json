@@ -1,11 +1,11 @@
 {
   "Files": [
     {
-      "Id": "C:\\Users\\Lenovo\\Desktop\\vulnerability remedation dot-net-application\\OWASPDotNetLab\\wwwroot\\css\\site.css",
+      "Id": "D:\\vulnerable-dotnet-projec\\OWASPDotNetLab\\wwwroot\\css\\site.css",
       "PackagePath": "staticwebassets\\css\\site.css"
     },
     {
-      "Id": "C:\\Users\\Lenovo\\Desktop\\vulnerability remedation dot-net-application\\OWASPDotNetLab\\wwwroot\\uploads\\.gitkeep",
+      "Id": "D:\\vulnerable-dotnet-projec\\OWASPDotNetLab\\wwwroot\\uploads\\.gitkeep",
       "PackagePath": "staticwebassets\\uploads\\.gitkeep"
     },
     {

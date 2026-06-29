@@ -11,6 +11,7 @@
 </p>
 
 <form id="uploadForm" enctype="multipart/form-data">
+    @Html.AntiForgeryToken()
     <div class="mb-3">
         <input class="form-control" type="file" name="file" id="fileInput" />
     </div>
@@ -23,9 +24,16 @@
         e.preventDefault();
         const input = document.getElementById('fileInput');
         if (!input.files.length) return;
+        const token = document.querySelector('input[name="__RequestVerificationToken"]').value;
         const fd = new FormData();
         fd.append('file', input.files[0]);
-        const res = await fetch('/upload', { method: 'POST', body: fd });
+        const res = await fetch('/upload', {
+            method: 'POST',
+            headers: {
+                'X-CSRF-TOKEN': token
+            },
+            body: fd
+        });
         document.getElementById('result').textContent = await res.text();
     });
 </script>
