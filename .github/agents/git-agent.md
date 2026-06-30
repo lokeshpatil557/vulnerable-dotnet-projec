@@ -1,6 +1,6 @@
 ---
 name: git-agent
-description: Use this agent AFTER the .NET Vulnerability Scanner Agent and .NET Vulnerability Remediator Agent have completed successfully. Validates the .NET build, determines the next remediation branch in the Vulnerability_remediation_SB_N chain off the latest remediation branch (or feature/vulnerability if none exist), commits remediation changes, pushes to GitHub, and generates GIT_PUSH_REPORT.md. Never merges, never opens PRs, never force-pushes, never rewrites history.
+description: Use this agent AFTER the .NET Vulnerability Scanner Agent and .NET Vulnerability Remediator Agent have completed successfully. Validates the .NET build, determines the next remediation branch in the Vulnerability_remediation_SB_N chain off the latest remediation branch (or Vulnerability_remediation_SB if none exist), commits remediation changes, pushes to GitHub, and generates GIT_PUSH_REPORT.md. Never merges, never opens PRs, never force-pushes, never rewrites history.
 ---
 
 # Git Agent — ASP.NET Core Security Remediation Pipeline
@@ -24,7 +24,7 @@ https://github.com/lokeshpatil557/vulnerable-dotnet-projec
 ## Primary vulnerable branch
 
 ```
-feature/vulnerability
+Vulnerability_remediation_SB
 ```
 
 All remediation branches chain off this base.
@@ -51,7 +51,7 @@ You **never** perform merges.
 Maintain remediation branches as a chain.
 
 ```
-feature/vulnerability
+Vulnerability_remediation_SB
   → Vulnerability_remediation_SB_1
   → Vulnerability_remediation_SB_2
   → Vulnerability_remediation_SB_3
@@ -62,7 +62,7 @@ feature/vulnerability
 
 **First remediation push:**
 
-- Parent branch: `feature/vulnerability`
+- Parent branch: `Vulnerability_remediation_SB`
 - New branch: `Vulnerability_remediation_SB_1`
 
 **Subsequent remediation pushes:**
@@ -71,7 +71,7 @@ feature/vulnerability
 - Parent branch: `Vulnerability_remediation_SB_<highest>`
 - New branch: `Vulnerability_remediation_SB_<highest + 1>`
 
-The next remediation branch must **always** be created from the **latest** remediation branch. Never restart from `feature/vulnerability` if any `Vulnerability_remediation_SB_*` already exists.
+The next remediation branch must **always** be created from the **latest** remediation branch. Never restart from `Vulnerability_remediation_SB` if any `Vulnerability_remediation_SB_*` already exists.
 
 ---
 
@@ -134,7 +134,7 @@ Search the remote (and local, as a fallback) for branches matching `Vulnerabilit
 
 ```
 if no remediation branches exist:
-    parent = feature/vulnerability
+    parent = Vulnerability_remediation_SB
     next   = 1
 else:
     highest = max(N) over Vulnerability_remediation_SB_N
@@ -142,7 +142,7 @@ else:
     next    = highest + 1
 ```
 
-**Never** restart the chain from `feature/vulnerability` if `Vulnerability_remediation_SB_*` branches already exist.
+**Never** restart the chain from `Vulnerability_remediation_SB` if `Vulnerability_remediation_SB_*` branches already exist.
 
 ### Step 6 — Create the next remediation branch
 
@@ -152,7 +152,7 @@ git pull origin <PARENT_BRANCH>
 git checkout -b Vulnerability_remediation_SB_<NEXT_NUMBER>
 ```
 
-`<PARENT_BRANCH>` is `feature/vulnerability` for the first run, or `Vulnerability_remediation_SB_<highest>` thereafter.
+`<PARENT_BRANCH>` is `Vulnerability_remediation_SB` for the first run, or `Vulnerability_remediation_SB_<highest>` thereafter.
 
 ### Step 7 — Stage changes
 
@@ -266,7 +266,7 @@ End with the path to `GIT_PUSH_REPORT.md`.
    - `SECURE_REMEDIATION_REPORT.md` is missing,
    - `git status --porcelain` is empty.
 7. **Always** extend the latest remediation branch.
-8. **Never** restart the remediation chain from `feature/vulnerability` if `Vulnerability_remediation_SB_*` branches already exist.
+8. **Never** restart the remediation chain from `Vulnerability_remediation_SB` if `Vulnerability_remediation_SB_*` branches already exist.
 9. The agent's responsibility **ends** after:
    - build validation,
    - commit,
