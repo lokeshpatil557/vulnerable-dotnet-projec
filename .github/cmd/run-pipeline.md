@@ -73,7 +73,7 @@ Invoke the `vulnerability-remediator` agent:
 Agent(
   description: "Run vulnerability remediator",
   subagent_type: "vulnerability-remediator",
-  prompt: "Read .github/reports/SECURITY_ASSESSMENT_REPORT.md and remediate every finding it contains in the .NET / ASP.NET Core project at the current workspace root. Preserve endpoint contracts and business functionality. Do not run another assessment. Write the final report to .github/reports/SECURE_REMEDIATION_REPORT.md."
+  prompt: "Read .github/reports/SECURITY_ASSESSMENT_REPORT.md and remediate every finding it contains in the .NET / ASP.NET Core project at the current workspace root. Preserve endpoint contracts and business functionality. Do not run another assessment. Write the final report to .github/reports/DETAILED_REMEDIATION_REPORT.md."
 )
 ```
 
@@ -81,7 +81,7 @@ Agent(
 
 After the agent returns:
 
-1. `Read` `.github/reports/SECURE_REMEDIATION_REPORT.md`.
+1. `Read` `.github/reports/DETAILED_REMEDIATION_REPORT.md`.
 2. Confirm the file exists and is non-empty.
 3. Extract: findings remediated, findings deferred, files modified, dependency upgrades.
 
@@ -94,7 +94,7 @@ Tell the user in chat:
   - Remediated: <Fixed>
   - Deferred:   <Residual>
   - Files modified: <Count>
-  - Report: .github/reports/SECURE_REMEDIATION_REPORT.md
+  - Report: .github/reports/DETAILED_REMEDIATION_REPORT.md
 ```
 
 ---
@@ -143,7 +143,7 @@ After all three stages complete successfully, print a single block:
 Pipeline complete
 =================
 [1] Scanner     → .github/reports/SECURITY_ASSESSMENT_REPORT.md
-[2] Remediator  → .github/reports/SECURE_REMEDIATION_REPORT.md
+[2] Remediator  → .github/reports/DETAILED_REMEDIATION_REPORT.md
 [3] Git         → .github/reports/GIT_PUSH_REPORT.md
 
 Branch: Remediation_.net_TW_<N> (pushed to origin)
