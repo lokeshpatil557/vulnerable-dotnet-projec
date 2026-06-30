@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Mvc;
 using OWASPDotNetLab.Services;
 using System.Collections.Generic;
+using System.Text.Encodings.Web;
 
 namespace OWASPDotNetLab.Controllers
 {
@@ -44,7 +45,8 @@ namespace OWASPDotNetLab.Controllers
         [HttpGet("/api/greet")]
         public IActionResult Greet(string name)
         {
-            return Content("<h1>Hello " + name + "</h1>", "text/html");
+            var safeName = HtmlEncoder.Default.Encode(name ?? string.Empty);
+            return Content($"<h1>Hello {safeName}</h1>", "text/html");
         }
     }
 }

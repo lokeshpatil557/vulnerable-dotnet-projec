@@ -32,6 +32,9 @@ namespace OWASPDotNetLab.Controllers
             if (!Uri.TryCreate(url, UriKind.Absolute, out var uri))
                 return BadRequest("url must be a valid absolute URL");
 
+            if (uri.UserInfo.Length > 0)
+                return BadRequest("embedded credentials are not allowed");
+
             if (!string.Equals(uri.Scheme, Uri.UriSchemeHttp, System.StringComparison.OrdinalIgnoreCase) &&
                 !string.Equals(uri.Scheme, Uri.UriSchemeHttps, System.StringComparison.OrdinalIgnoreCase))
             {

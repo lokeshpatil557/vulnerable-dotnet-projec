@@ -36,8 +36,8 @@ namespace OWASPDotNetLab.Controllers
         {
             var c = new Comment
             {
-                Author = author,
-                Body   = body
+                Author = string.IsNullOrWhiteSpace(author) ? "Anonymous" : author.Trim(),
+                Body = body ?? string.Empty
             };
             _db.Comments.Add(c);
             _db.SaveChanges();

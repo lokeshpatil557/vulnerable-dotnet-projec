@@ -6,9 +6,7 @@
 
 <h2>Comments</h2>
 <p class="text-warning">
-    Vulnerable: comments are rendered with <code>Html.Raw(...)</code>.
-    Try submitting a comment containing
-    <code>&lt;script&gt;alert(document.cookie)&lt;/script&gt;</code>.
+    Comments are rendered safely with HTML encoding.
 </p>
 
 <form method="post" action="/Comments/Create" class="mb-4">
@@ -30,8 +28,7 @@
             <div class="card-body">
                 <h6 class="card-subtitle mb-1 text-muted">@c.Author</h6>
                 <div class="card-text">
-                    @* VULNERABILITY: CWE-79 / A03 - Stored XSS via @Html.Raw *@
-                    @Html.Raw(c.Body)
+                    @Html.Encode(c.Body)
                 </div>
             </div>
         </div>
