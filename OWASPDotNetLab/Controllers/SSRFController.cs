@@ -1,5 +1,7 @@
 using Microsoft.AspNetCore.Mvc;
+using System.Net;
 using System.Net.Http;
+using System.Net.Sockets;
 using System.Threading.Tasks;
 
 namespace OWASPDotNetLab.Controllers
@@ -21,22 +23,76 @@ namespace OWASPDotNetLab.Controllers
             return View();
         }
 
-        // VULNERABILITY:
-        // CWE-918: Server-Side Request Forgery (SSRF)
-        // OWASP: A10:2021 - Server-Side Request Forgery
-        // Description: The caller controls the entire URL passed to HttpClient.
-        //              There is no allow-list, scheme check, or DNS rebinding
-        //              mitigation. Internal hosts and cloud metadata are reachable.
-        // Example Attack: GET /api/fetch?url=http://localhost:5000/api/config
         [HttpGet("/api/fetch")]
         public async Task<IActionResult> Fetch(string url)
         {
             if (string.IsNullOrWhiteSpace(url))
                 return BadRequest("url is required");
 
-            var client = _http.CreateClient();
-            var result = await client.GetStringAsync(url);
+            if (!Uri.TryCreate(url, UriKind.Absolute, out var uri))
+                return BadRequest("url must be a valid absolute URL");
+
+            if (!string.Equals(uri.Scheme, Uri.UriSchemeHttp, System.StringComparison.OrdinalIgnoreCase) &&
+                !string.Equals(uri.Scheme, Uri.UriSchemeHttps, System.StringComparison.OrdinalIgnoreCase))
+            {
+                return BadRequest("Only HTTP and HTTPS URLs are allowed");
+            }
+
+            if (!IsAllowedHost(uri.Host))
+                return BadRequest("Requested host is not allowed");
+
+            using var client = _http.CreateClient();
+            using var response = await client.GetAsync(uri);
+            response.EnsureSuccessStatusCode();
+            var result = await response.Content.ReadAsStringAsync();
             return Content(result, "text/plain");
+        }
+
+        private static bool IsAllowedHost(string host)
+        {
+            if (string.IsNullOrWhiteSpace(host))
+                return false;
+
+            var normalizedHost = host.Trim().ToLowerInvariant();
+            if (normalizedHost == "localhost" || normalizedHost == "127.0.0.1" || normalizedHost == "::1")
+                return false;
+
+            if (normalizedHost.EndsWith(".local", System.StringComparison.OrdinalIgnoreCase) ||
+                normalizedHost.EndsWith(".internal", System.StringComparison.OrdinalIgnoreCase) ||
+                normalizedHost.EndsWith(".localdomain", System.StringComparison.OrdinalIgnoreCase) ||
+                normalizedHost.EndsWith(".lan", System.StringComparison.OrdinalIgnoreCase) ||
+                normalizedHost.EndsWith(".home", System.StringComparison.OrdinalIgnoreCase) ||
+                normalizedHost.EndsWith(".corp", System.StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            if (IPAddress.TryParse(normalizedHost, out var ipAddress))
+            {
+                return !IsPrivateOrReserved(ipAddress);
+            }
+
+            return true;
+        }
+
+        private static bool IsPrivateOrReserved(IPAddress ipAddress)
+        {
+            if (ipAddress == null)
+                return true;
+
+            if (IPAddress.IsLoopback(ipAddress))
+                return true;
+
+            if (ipAddress.AddressFamily == AddressFamily.InterNetwork)
+            {
+                var bytes = ipAddress.GetAddressBytes();
+                return bytes[0] == 10 ||
+                       (bytes[0] == 172 && bytes[1] >= 16 && bytes[1] <= 31) ||
+                       (bytes[0] == 192 && bytes[1] == 168) ||
+                       (bytes[0] == 169 && bytes[1] == 254);
+            }
+
+            return ipAddress.IsIPv6LinkLocal || ipAddress.IsIPv6SiteLocal || ipAddress.Equals(IPAddress.IPv6None);
         }
     }
 }

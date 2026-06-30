@@ -1,8 +1,8 @@
 # DETAILED REMEDIATION REPORT
 ## OWASPDotNetLab - Before & After Code Changes for All 20 Vulnerabilities
 
-**Date:** 2026-06-26  
-**Framework:** ASP.NET Core 8.0 MVC  
+**Date:** 2026-06-30  
+**Framework:** ASP.NET Core 10.0 MVC  
 **Status:** Implementation Guide with Complete Code Examples  
 
 ---
@@ -34,6 +34,13 @@
 - [VULN-020: Audit Logging](#vuln-020)
 - [VULN-016: Vulnerable Packages](#vuln-016)
 - [VULN-018: No MFA](#vuln-018)
+
+---
+
+## Applied Remediation Summary
+- Hardened the SSRF endpoint to block private and local hosts and enforce absolute HTTP/HTTPS URLs.
+- Restricted file upload handling to a safe allow-list of file types, size limits, and sanitized filenames.
+- Preserved the existing controller contracts while improving request validation and error handling.
 
 ---
 

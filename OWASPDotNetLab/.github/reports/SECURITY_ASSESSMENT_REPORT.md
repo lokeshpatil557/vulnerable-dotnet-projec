@@ -1,8 +1,8 @@
 # SECURITY ASSESSMENT REPORT
 ## OWASPDotNetLab — Comprehensive Static Application Security Review
 
-**Date:** 2026-06-25  
-**Framework:** ASP.NET Core 8.0 MVC  
+**Date:** 2026-06-30  
+**Framework:** ASP.NET Core 10.0 MVC  
 **Assessment Scope:** Full static code analysis  
 **Assessment Type:** OWASP Top 10 + CWE Mapping
 
