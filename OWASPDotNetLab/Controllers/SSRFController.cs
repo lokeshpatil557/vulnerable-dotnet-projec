@@ -2,14 +2,16 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Configuration;
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
+using System.Net.Sockets;
 using System.Threading.Tasks;
 
 namespace OWASPDotNetLab.Controllers
 {
-    [Authorize]
+    [Authorize(Roles = "ADMIN")]
     public class SSRFController : Controller
     {
         private readonly IHttpClientFactory _http;
@@ -32,7 +34,8 @@ namespace OWASPDotNetLab.Controllers
             if (string.IsNullOrWhiteSpace(url))
                 return BadRequest("url is required");
 
-            if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+            if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) ||
+                (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
             {
                 return BadRequest("Only http and https URLs are allowed");
             }
@@ -42,17 +45,23 @@ namespace OWASPDotNetLab.Controllers
                 return BadRequest("Loopback, IP literals, and invalid hostnames are not allowed");
             }
 
-            var allowedHosts = (_config["SSRF:AllowedHosts"] ?? string.Empty)
-                .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            var allowedHosts = GetAllowedHosts();
             if (!allowedHosts.Contains(uri.Host, StringComparer.OrdinalIgnoreCase))
             {
                 return BadRequest("Host is not in the allowed list");
             }
 
-            var addresses = await Dns.GetHostAddressesAsync(uri.Host);
-            if (addresses.Length == 0 || addresses.Any(IsPrivateOrReservedAddress))
+            try
             {
-                return BadRequest("Host resolves to an unsupported network address");
+                var addresses = await Dns.GetHostAddressesAsync(uri.Host);
+                if (addresses.Length == 0 || addresses.Any(IsPrivateOrReservedAddress))
+                {
+                    return BadRequest("Host resolves to an unsupported network address");
+                }
+            }
+            catch (SocketException)
+            {
+                return BadRequest("Host could not be resolved");
             }
 
             var client = _http.CreateClient("SafeFetcher");
@@ -63,6 +72,15 @@ namespace OWASPDotNetLab.Controllers
 
             var result = await response.Content.ReadAsStringAsync();
             return Content(result, "text/plain; charset=utf-8");
+        }
+
+        private IReadOnlyCollection<string> GetAllowedHosts()
+        {
+            return (_config["SSRF:AllowedHosts"] ?? string.Empty)
+                .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .Where(host => !string.IsNullOrWhiteSpace(host))
+                .Select(host => host.Trim().ToLowerInvariant())
+                .ToArray();
         }
 
         private static bool IsPrivateOrReservedAddress(IPAddress address)

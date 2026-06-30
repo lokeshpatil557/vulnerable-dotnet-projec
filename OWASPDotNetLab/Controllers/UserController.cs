@@ -1,5 +1,7 @@
+// Ye sab Claims ke andar store hote hain.
 using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
+// Ye ASP.NET MVC ka namespace hai.
 using Microsoft.AspNetCore.Mvc;
 using OWASPDotNetLab.Services;
 

@@ -1,3 +1,4 @@
+// NameSpace
 using System.Diagnostics;
 using System.Net;
 using System.Net.Http;
@@ -10,6 +11,9 @@ using OWASPDotNetLab.Data;
 using OWASPDotNetLab.Services;
 
 var builder = WebApplication.CreateBuilder(args);
+// builder= object of WebApplicationBuilder
+
+
 
 builder.Services.AddDbContext<AppDbContext>(options =>
     options.UseInMemoryDatabase("OWASPDotNetLab"));
@@ -23,6 +27,8 @@ builder.Services.AddSingleton<LoginAttemptTracker>();
 
 builder.Services.AddRateLimiter(options =>
 {
+    // Agar user limit cross kare to server return karega
+    
     options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
     options.OnRejected = async (context, token) =>
     {
@@ -47,6 +53,7 @@ builder.Services.AddHttpClient("SafeFetcher").ConfigurePrimaryHttpMessageHandler
 {
     AllowAutoRedirect = false,
     UseCookies = false,
+    UseProxy = false,
     AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate
 });
 
