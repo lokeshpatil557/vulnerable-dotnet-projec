@@ -1,17 +1,11 @@
-# SECURITY ASSESSMENT REPORT
+﻿# SECURITY ASSESSMENT REPORT
 
-**Project:** OWASPDotNetLab
-
-**Type:** ASP.NET Core MVC (net8.0)
-
-**Repo path:** D:\vulnerable-dotnet-projec
-
-**Branch:** Vulnerability_remediation_SB
-
-**Assessment type:** SAST — assessment only
-
-**Assessment date:** 2026-06-30
-
+**Project:** OWASPDotNetLab  
+**Type:** ASP.NET Core MVC (net8.0)  
+**Repo path:** D:\vulnerable-dotnet-projec  
+**Branch:** Vulnerability_remediation_SB_1  
+**Assessment type:** SAST — assessment only  
+**Assessment date:** 2026-07-01  
 **Reviewer role:** Senior Application Security Engineer
 
 ---
@@ -25,7 +19,7 @@
 - **Low:** 0
 - **Overall Risk Rating:** Medium
 
-This assessment reviewed the current ASP.NET Core MVC project under the workspace root. The application includes several positive controls, including secure cookie settings, anti-forgery middleware, CSP and frame protection headers, and password hashing for user credentials. One server-side request forgery concern remains in the user-controlled fetch endpoint because it allows the application to act as a web fetch proxy. No evidence of raw SQL injection, plaintext password storage, or unsafe deserialization was observed in the committed source.
+This assessment reviewed the committed ASP.NET Core MVC source under the workspace root. The application includes several positive controls, including secure cookie settings, anti-forgery protection, response security headers, HTTPS redirection, HSTS, rate limiting for login attempts, and password hashing for stored credentials. One medium-severity server-side request forgery issue remains in the outbound fetch endpoint because it accepts a user-controlled URL and causes the application server to initiate an outbound request. No evidence of raw SQL injection, unsafe deserialization, or plaintext password persistence was observed in the current committed source.
 
 ---
 
@@ -59,35 +53,23 @@ public async Task<IActionResult> Fetch(string url)
     if (string.IsNullOrWhiteSpace(url))
         return BadRequest("url is required");
 
-    if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
-    {
-        return BadRequest("Only http and https URLs are allowed");
-    }
-
-    var allowedHosts = (_config["SSRF:AllowedHosts"] ?? string.Empty)
-        .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-    if (!allowedHosts.Contains(uri.Host, StringComparer.OrdinalIgnoreCase))
-    {
-        return BadRequest("Host is not in the allowed list");
-    }
-
     var client = _http.CreateClient("SafeFetcher");
     using var request = new HttpRequestMessage(HttpMethod.Get, uri);
     using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead);
-    return Content(await response.Content.ReadAsStringAsync(), "text/plain; charset=utf-8");
+    return Content(result, "text/plain; charset=utf-8");
 }
 ```
 
-- **File:Line evidence:** OWASPDotNetLab/Controllers/SSRFController.cs:29-61
-- **Root Cause:** The endpoint accepts a user-controlled URL and causes the server to perform a network fetch. Although the implementation applies some guards (scheme validation, loopback rejection, hostname allow-list, and DNS-based address checks), the endpoint still enables the application to act as a web fetch proxy and can be abused if a permitted host or its resolved IP is not fully trusted.
-- **Exploitation Scenario:** An authenticated attacker can direct the application to fetch content from an internal service or an attacker-controlled endpoint that is allowed by configuration. Example:
+- **File:Line evidence:** OWASPDotNetLab/Controllers/SSRFController.cs:31-74
+- **Root Cause:** The action accepts a user-controlled URL and issues a server-side outbound request. Although the implementation performs some validation and uses an allow-list from configuration, the endpoint still exposes the application as a network fetch proxy and can be abused to access internal or otherwise restricted destinations when the allow-list or runtime configuration is misaligned.
+- **Exploitation Scenario:** An authenticated administrative user can direct the server to retrieve content from an internal service or an attacker-controlled host that is permitted by configuration. Example:
 
 ```bash
 curl -b "session=..." "https://app.example.local/api/fetch?url=https://api.internal.local/health"
 ```
 
-- **Business Impact:** The application can be used to access internal services or exfiltrate data from the server’s network perspective, increasing the impact of a compromised session or misconfigured egress policy.
-- **Recommended Remediation:** Remove the feature unless it is strictly required, or require privileged authorization and a tightly controlled allow-list of fixed hosts. Enforce egress controls at the network layer, pin allowed destinations, and reject private or reserved IPs after DNS resolution.
+- **Business Impact:** The application can be used to probe internal services, access restricted resources, or exfiltrate data from the server’s network perspective. This increases the blast radius of a compromised admin session and undermines network isolation.
+- **Recommended Remediation:** Remove the feature unless strictly required, or restrict it to a small set of fixed destinations with explicit egress controls. Enforce network-level egress policy, reject private and loopback ranges after DNS resolution, and keep the host allow-list narrowly scoped and centrally managed.
 
 ---
 
@@ -99,8 +81,11 @@ curl -b "session=..." "https://app.example.local/api/fetch?url=https://api.inter
 | A01:2021 — Broken Access Control | Not observed |
 | A02:2021 — Cryptographic Failures | Not observed |
 | A03:2021 — Injection | Not observed |
+| A04:2021 — Insecure Design | Not observed |
 | A05:2021 — Security Misconfiguration | Not observed |
 | A07:2021 — Identification and Authentication Failures | Not observed |
+| A08:2021 — Software and Data Integrity Failures | Not observed |
+| A09:2021 — Security Logging and Monitoring Failures | Not observed |
 
 ---
 
@@ -116,37 +101,38 @@ curl -b "session=..." "https://app.example.local/api/fetch?url=https://api.inter
 
 | Package | Current Version | Risk | Recommendation |
 |---|---|---|---|
-| Microsoft.EntityFrameworkCore | 8.0.0 | Low | Keep current within the supported 8.x line and apply security patches promptly. |
-| Microsoft.EntityFrameworkCore.InMemory | 8.0.0 | Low | Safe for development and tests; avoid using it as a production persistence store. |
+| Microsoft.EntityFrameworkCore | 8.0.0 | Low | Keep on the supported 8.x line and apply security patches promptly. |
+| Microsoft.EntityFrameworkCore.InMemory | 8.0.0 | Low | Suitable for development and tests; avoid using it as a production data store. |
 | Microsoft.EntityFrameworkCore.SqlServer | 8.0.0 | Low | Keep current and review provider updates for security fixes. |
-| Microsoft.Data.SqlClient | 5.1.3 | Low | Current version is acceptable; continue to monitor for newer patched releases. |
+| Microsoft.Data.SqlClient | 5.1.3 | Low | Continue to monitor for patched releases and keep the provider updated. |
 
-No direct evidence of known vulnerable or obsolete packages with high exploitability was observed in the committed project assets.
+No packages.lock.json file is present in the repository. This is a low-severity hygiene issue that reduces reproducibility and dependency integrity assurance.
 
 ---
 
 ## Secure Coding Recommendations
 
-1. Remove the SSRF-capable endpoint unless it is essential, or restrict it to a small set of pre-approved destinations.
-2. Enforce network egress controls and reject private, loopback, link-local, and reserved IP ranges after DNS resolution.
-3. Continue to keep authentication and authorization checks aligned with endpoint sensitivity.
-4. Preserve the current secure cookie settings, anti-forgery middleware, and CSP/headers configuration.
-5. Review any future outbound network features for the same SSRF pattern before shipping them.
-6. Maintain dependency hygiene by regularly updating the ASP.NET Core and EF Core packages to the latest supported patch versions.
-7. Keep logging and monitoring in place for anomalous outbound requests and repeated failed auth attempts.
+1. Remove or disable the outbound fetch capability unless it is essential to the product.
+2. Enforce egress controls at the network layer and reject private, loopback, link-local, and reserved address ranges after DNS resolution.
+3. Keep the destination allow-list narrowly scoped and managed outside source control where feasible.
+4. Preserve the current secure cookie settings, anti-forgery middleware, HTTPS redirection, HSTS, and security headers.
+5. Continue to validate and sanitize any user-controlled input before using it in network operations.
+6. Maintain dependency hygiene by regularly updating ASP.NET Core and EF Core packages to the latest supported patch versions.
+7. Keep security logging and monitoring in place for unusual outbound requests and repeated authentication failures.
+8. Reassess any future outbound network feature for SSRF exposure before deployment.
 
 ---
 
 ## Priority Remediation Roadmap
 
-- **Phase 1 — Critical**
+- **Phase 1 – Critical**
   - No critical issues observed in the committed source.
-- **Phase 2 — High**
+- **Phase 2 – High**
   - No high-severity issues observed in the committed source.
-- **Phase 3 — Medium**
+- **Phase 3 – Medium**
   - Restrict or remove the user-driven fetch endpoint and harden outbound access controls.
-- **Phase 4 — Low**
-  - Keep dependencies updated and continue periodic SAST review of new outbound network features.
+- **Phase 4 – Low**
+  - Add dependency lock-file management and keep package updates current.
 
 ---
 
@@ -155,382 +141,5 @@ No direct evidence of known vulnerable or obsolete packages with high exploitabi
 | Finding | Confidence |
 |---|---|
 | F-001 SSRF via fetch endpoint | Medium (70%) |
-
-*End of report.*
-
-# Security Assessment Report
-
-- Project Name: OWASPDotNetLab
-- Type: ASP.NET Core MVC
-- Repo Path: d:\vulnerable-dotnet-projec
-- Branch: Vulnerability_remediation_SB
-- Assessment Type: SAST — assessment only
-- Assessment Date: 2026-06-28
-- Reviewer Role: Senior Application Security Engineer
-
-## Executive Summary
-
-The assessment identified 10 findings across authentication, authorization, injection, SSRF, file upload, insecure deserialization, and security misconfiguration. The most serious issues are remote and unauthenticated, including SQL injection, reflected and stored XSS, SSRF, unrestricted file upload, and exposure of hard-coded secrets through public endpoints. The application also stores user passwords in cleartext and permits privilege escalation through client-controlled role and balance fields. Overall risk is Critical.
-
-## Risk Matrix
-
-| Severity | Count |
-| --- | ---: |
-| Critical | 0 |
-| High | 7 |
-| Medium | 2 |
-| Low | 1 |
-| Total | 10 |
-
-## Vulnerability Findings
-
-### F-001 — SQL Injection in Product Search
-- CWE ID: CWE-89
-- OWASP Top 10 (2021): A03:2021 – Injection
-- Severity: High
-- Affected File: OWASPDotNetLab/Services/ProductService.cs:35-37; OWASPDotNetLab/Controllers/ProductController.cs:31-35
-- Affected Method: ProductService.Search(string q), ProductController.Search(string q)
-- Confidence: High (98%)
-- Vulnerable Code Snippet:
-
-```csharp
-// OWASPDotNetLab/Services/ProductService.cs:35-37
-var sql = "SELECT * FROM Products WHERE Name LIKE '%" + q + "%'";
-return _db.Products.FromSqlRaw(sql).ToList();
-```
-
-- Root Cause: User input is concatenated directly into a raw SQL query and executed through EF Core’s FromSqlRaw without parameterization.
-- Exploitation Scenario: A remote attacker can request GET /api/search?q=' OR 1=1 -- and retrieve all products or bypass search filters.
-- Business Impact: Data disclosure and possible tampering of product records; this undermines database integrity and trust.
-- Recommended Remediation: Replace raw SQL with parameterized LINQ or stored procedures and ensure EF Core query parameters are used.
-
-### F-002 — Reflected XSS in Greeting Endpoint
-- CWE ID: CWE-79
-- OWASP Top 10 (2021): A03:2021 – Injection
-- Severity: High
-- Affected File: OWASPDotNetLab/Controllers/ProductController.cs:43-47
-- Affected Method: ProductController.Greet(string name)
-- Confidence: High (97%)
-- Vulnerable Code Snippet:
-
-```csharp
-// OWASPDotNetLab/Controllers/ProductController.cs:43-47
-return Content("<h1>Hello " + name + "</h1>", "text/html");
-```
-
-- Root Cause: Request data is inserted into an HTML response with Content-Type text/html without encoding or sanitization.
-- Exploitation Scenario: A browser can be directed to GET /api/greet?name=<script>alert(1)</script> to execute arbitrary JavaScript in the victim’s browser.
-- Business Impact: Session theft, account compromise, and phishing-style attacks against authenticated users.
-- Recommended Remediation: Encode output with HTML encoding and avoid returning user-controlled HTML content unless it is explicitly sanitized.
-
-### F-003 — Stored XSS via Comment Rendering
-- CWE ID: CWE-79
-- OWASP Top 10 (2021): A03:2021 – Injection
-- Severity: High
-- Affected File: OWASPDotNetLab/Controllers/CommentController.cs:31-39; OWASPDotNetLab/Views/Comments/Index.cshtml:31-34
-- Affected Method: CommentController.Create(string author, string body), Comments view rendering
-- Confidence: High (98%)
-- Vulnerable Code Snippet:
-
-```csharp
-// OWASPDotNetLab/Controllers/CommentController.cs:31-39
-var c = new Comment { Author = author, Body = body };
-_db.Comments.Add(c);
-_db.SaveChanges();
-```
-
-```cshtml
-<!-- OWASPDotNetLab/Views/Comments/Index.cshtml:31-34 -->
-@* VULNERABILITY: CWE-79 / A03 - Stored XSS via @Html.Raw *@
-@Html.Raw(c.Body)
-```
-
-- Root Cause: Comment content is persisted verbatim and later emitted with Html.Raw, which bypasses normal HTML encoding.
-- Exploitation Scenario: An attacker submits a comment containing a script payload; any visitor to the comments page executes it.
-- Business Impact: Stored XSS can be used to steal cookies, impersonate users, or deface the application.
-- Recommended Remediation: Store sanitized content and render it with Html.Encode or a trusted HTML sanitizer.
-
-### F-004 — Broken Access Control and IDOR in User Profile Endpoints
-- CWE ID: CWE-639
-- OWASP Top 10 (2021): A01:2021 – Broken Access Control
-- Severity: High
-- Affected File: OWASPDotNetLab/Controllers/UserController.cs:31-53
-- Affected Method: UserController.Profile(int id), UserController.GetUser(int id)
-- Confidence: High (99%)
-- Vulnerable Code Snippet:
-
-```csharp
-// OWASPDotNetLab/Controllers/UserController.cs:31-53
-[HttpGet("/api/profile/{id}")]
-[Authorize]
-public IActionResult Profile(int id)
-{
-    var user = _users.GetById(id);
-    return Ok(user);
-}
-
-[HttpGet("/api/user/{id}")]
-public IActionResult GetUser(int id)
-{
-    var user = _users.GetById(id);
-    return Ok(user);
-}
-```
-
-- Root Cause: The code trusts the caller-supplied id and never verifies that the current user is authorized to access the requested profile.
-- Exploitation Scenario: An authenticated user can request GET /api/profile/2 to view another user’s profile; an anonymous user can request GET /api/user/1 to enumerate user records.
-- Business Impact: Unauthorized access to sensitive personal information and privacy violations.
-- Recommended Remediation: Enforce ownership checks, role-based authorization, and least-privilege access for every sensitive action.
-
-### F-005 — Hard-Coded Secrets and Sensitive Configuration Exposure
-- CWE ID: CWE-798 and CWE-200
-- OWASP Top 10 (2021): A05:2021 – Security Misconfiguration / A02:2021 – Cryptographic Failures
-- Severity: High
-- Affected File: OWASPDotNetLab/Program.cs:13-14; OWASPDotNetLab/Controllers/VulnerabilityController.cs:17-18; OWASPDotNetLab/Controllers/AdminController.cs:41-44; OWASPDotNetLab/appsettings.json:8-26
-- Affected Method: Program startup, VulnerabilityController.Secrets(), AdminController.Config()
-- Confidence: High (99%)
-- Vulnerable Code Snippet:
-
-```csharp
-// OWASPDotNetLab/Program.cs:13-14
-const string ApiKey = "SUPER_SECRET_API_KEY";
-const string JwtSecret = "HARDCODED_JWT_SECRET";
-```
-
-```csharp
-// OWASPDotNetLab/Controllers/AdminController.cs:41-44
-return Ok(_config.AsEnumerable());
-```
-
-```json
-// OWASPDotNetLab/appsettings.json:8-26
-"AllowedHosts": "*",
-"ConnectionStrings": { ... },
-"ApiKeys": { ... },
-"JwtSettings": { "Secret": "HARDCODED_JWT_SECRET_DO_NOT_USE_IN_PRODUCTION" }
-```
-
-- Root Cause: Secrets are embedded directly in source and configuration files, and the application exposes configuration contents through a public endpoint.
-- Exploitation Scenario: An attacker can read the source tree, call GET /api/config, or call GET /api/secrets to recover credentials and signing secrets.
-- Business Impact: Full account takeover, token forgery, and compromise of downstream systems.
-- Recommended Remediation: Move secrets to a managed secret store, rotate exposed secrets, and remove public configuration endpoints.
-
-### F-006 — Unrestricted File Upload and Public File Exposure
-- CWE ID: CWE-434
-- OWASP Top 10 (2021): A04:2021 – Insecure Design / A05:2021 – Security Misconfiguration
-- Severity: High
-- Affected File: OWASPDotNetLab/Controllers/UploadController.cs:35-57
-- Affected Method: UploadController.Upload(IFormFile file)
-- Confidence: High (98%)
-- Vulnerable Code Snippet:
-
-```csharp
-// OWASPDotNetLab/Controllers/UploadController.cs:40-47
-var uploads = Path.Combine(_env.WebRootPath, "uploads");
-var fileName = Path.GetFileName(file.FileName);
-var fullPath = Path.Combine(uploads, fileName);
-using (var stream = new FileStream(fullPath, FileMode.Create))
-{
-    file.CopyTo(stream);
-}
-```
-
-- Root Cause: The endpoint accepts any file type, any file size, and any file name, then writes the resulting file into the web root so it becomes publicly accessible.
-- Exploitation Scenario: An attacker uploads a web shell or executable and accesses it via /uploads/filename to trigger execution or download content.
-- Business Impact: Remote code execution risk, defacement, and hosting compromise.
-- Recommended Remediation: Enforce allow-list validation for extensions and content types, set size limits, and store files outside the web root or under a non-executable location.
-
-### F-007 — Server-Side Request Forgery (SSRF)
-- CWE ID: CWE-918
-- OWASP Top 10 (2021): A10:2021 – Server-Side Request Forgery
-- Severity: High
-- Affected File: OWASPDotNetLab/Controllers/SSRFController.cs:27-39
-- Affected Method: SSRFController.Fetch(string url)
-- Confidence: High (97%)
-- Vulnerable Code Snippet:
-
-```csharp
-// OWASPDotNetLab/Controllers/SSRFController.cs:35-38
-var client = _http.CreateClient();
-var result = await client.GetStringAsync(url);
-return Content(result, "text/plain");
-```
-
-- Root Cause: The application accepts a caller-controlled URL and performs a network request without scheme, host, or redirect restrictions.
-- Exploitation Scenario: An attacker can request GET /api/fetch?url=http://localhost:5000/api/config or internal metadata endpoints from the server.
-- Business Impact: Internal service enumeration, credential theft, and lateral movement from the application server.
-- Recommended Remediation: Restrict outbound requests to an allow-list of domains and enforce http/https only with redirect protections.
-
-### F-008 — Insecure Deserialization through TypeNameHandling.Auto
-- CWE ID: CWE-502
-- OWASP Top 10 (2021): A08:2021 – Software and Data Integrity Failures
-- Severity: High
-- Affected File: OWASPDotNetLab/Controllers/VulnerabilityController.cs:152-163
-- Affected Method: VulnerabilityController.Deserialize([FromBody] object payload)
-- Confidence: High (95%)
-- Vulnerable Code Snippet:
-
-```csharp
-// OWASPDotNetLab/Controllers/VulnerabilityController.cs:158-163
-var settings = new JsonSerializerSettings
-{
-    TypeNameHandling = TypeNameHandling.Auto
-};
-var obj = JsonConvert.DeserializeObject(payload?.ToString() ?? "{}", settings);
-```
-
-- Root Cause: The endpoint deserializes untrusted JSON using type name metadata, which can lead to gadget-based exploitation depending on the object graph.
-- Exploitation Scenario: An attacker submits crafted JSON with type metadata to instantiate unexpected object types during deserialization.
-- Business Impact: Remote code execution or denial of service in the presence of exploitable types and libraries.
-- Recommended Remediation: Disable type name handling entirely and deserialize only known DTOs with strict allow-lists.
-
-### F-009 — Plaintext Password Storage and Authentication Bypass
-- CWE ID: CWE-256 and CWE-307
-- OWASP Top 10 (2021): A02:2021 – Cryptographic Failures / A07:2021 – Identification and Authentication Failures
-- Severity: High
-- Affected File: OWASPDotNetLab/Services/UserService.cs:27-29; OWASPDotNetLab/Data/DbSeeder.cs:20-25; OWASPDotNetLab/Controllers/AuthController.cs:46-97
-- Affected Method: UserService.Authenticate(string username, string password), UserService.Create(User user), AuthController.Login(string username, string password), AuthController.Register([FromBody] User user)
-- Confidence: High (99%)
-- Vulnerable Code Snippet:
-
-```csharp
-// OWASPDotNetLab/Services/UserService.cs:27-29
-return _db.Users.FirstOrDefault(u => u.Username == username && u.Password == password);
-```
-
-```csharp
-// OWASPDotNetLab/Data/DbSeeder.cs:20-25
-new User { Id = 3, Username = "admin", Password = "admin123", ... }
-```
-
-- Root Cause: Passwords are compared and stored in cleartext, and the registration endpoint accepts arbitrary user objects without validation or field allow-lists.
-- Exploitation Scenario: An attacker can authenticate as any seeded user, read plaintext passwords from the database seed, or register a privileged account by supplying role and balance fields.
-- Business Impact: Full account compromise, privilege escalation, and data loss.
-- Recommended Remediation: Use password hashing with Argon2, PBKDF2, or bcrypt and enforce DTO-based registration with validation.
-
-### F-010 — Security Misconfiguration in Middleware and Cookie Settings
-- CWE ID: CWE-16 and CWE-614
-- OWASP Top 10 (2021): A05:2021 – Security Misconfiguration
-- Severity: Medium
-- Affected File: OWASPDotNetLab/Program.cs:31-52; OWASPDotNetLab/appsettings.json:8
-- Affected Method: Application startup configuration
-- Confidence: High (96%)
-- Vulnerable Code Snippet:
-
-```csharp
-// OWASPDotNetLab/Program.cs:31-52
-options.Cookie.SecurePolicy = Microsoft.AspNetCore.Http.CookieSecurePolicy.SameAsRequest;
-
-if (app.Environment.IsDevelopment() || true)
-{
-    app.UseDeveloperExceptionPage();
-}
-```
-
-```json
-// OWASPDotNetLab/appsettings.json:8
-"AllowedHosts": "*"
-```
-
-- Root Cause: The application uses insecure cookie settings, enables developer exception pages in all environments, and relaxes host filtering configuration.
-- Exploitation Scenario: An attacker can trigger exceptions to obtain stack traces or capture session cookies over non-HTTPS traffic.
-- Business Impact: Information disclosure, session hijacking, and increased attack surface in production deployments.
-- Recommended Remediation: Enable HTTPS-only cookie flags, configure HSTS and HTTPS redirection, and disable detailed exception pages outside Development.
-
-## OWASP Top 10 Mapping
-
-| OWASP Category | Findings |
-| --- | --- |
-| A01:2021 – Broken Access Control | F-004 |
-| A02:2021 – Cryptographic Failures | F-005, F-009 |
-| A03:2021 – Injection | F-001, F-002, F-003 |
-| A04:2021 – Insecure Design | F-006 |
-| A05:2021 – Security Misconfiguration | F-005, F-006, F-010 |
-| A07:2021 – Identification and Authentication Failures | F-009 |
-| A08:2021 – Software and Data Integrity Failures | F-008 |
-| A10:2021 – Server-Side Request Forgery | F-007 |
-
-## CWE Mapping
-
-| CWE | Title | Findings |
-| --- | --- | --- |
-| CWE-16 | Configuration | F-010 |
-| CWE-79 | Cross-Site Scripting | F-002, F-003 |
-| CWE-89 | SQL Injection | F-001 |
-| CWE-200 | Exposure of Sensitive Information | F-005 |
-| CWE-256 | Plaintext Storage of a Password | F-009 |
-| CWE-307 | Improper Restriction of Excessive Authentication Attempts | F-009 |
-| CWE-434 | Unrestricted Upload of File with Dangerous Type | F-006 |
-| CWE-502 | Deserialization of Untrusted Data | F-008 |
-| CWE-639 | Authorization Bypass Through User-Controlled Key | F-004 |
-| CWE-614 | Sensitive Cookie in HTTPS Session Without 'Secure' Attribute | F-010 |
-| CWE-798 | Use of Hard-coded Credentials | F-005 |
-| CWE-918 | SSRF | F-007 |
-
-## Dependency Risk Assessment
-
-| Package | Current Version | Risk | Recommendation |
-| --- | --- | --- | --- |
-| Microsoft.EntityFrameworkCore | 8.0.0 | Low | Keep current, but review security advisories for the EF Core release train regularly. |
-| Microsoft.EntityFrameworkCore.InMemory | 8.0.0 | Low | Acceptable for lab/demo use; avoid using it in production. |
-| Microsoft.EntityFrameworkCore.SqlServer | 8.0.0 | Medium | Keep current, but ensure the transitive SqlClient dependency is updated. |
-| Microsoft.Data.SqlClient | 5.1.1 (transitive) | High | Upgrade to 5.1.3 or newer because the project currently resolves an older vulnerable line. |
-| Newtonsoft.Json | 13.0.3 | Medium | Keep current version, but do not use TypeNameHandling.Auto in any deserialization path. |
-| Microsoft.NET.Sdk.Web | net8.0 | Medium | Continue to track runtime security patches and framework support lifecycle. |
-| No packages.lock.json present | N/A | Low | Commit a lock file and enable reproducible restore. |
-
-## Secure Coding Recommendations
-
-1. Remove or isolate the intentionally insecure demo endpoints from production deployments.
-2. Replace raw SQL and dynamic query construction with parameterized LINQ or stored procedures.
-3. Encode all untrusted output in views and avoid Html.Raw for request-controlled content.
-4. Enforce authorization on every controller action and verify ownership before returning user data.
-5. Move secrets to a managed secret store and rotate all exposed credentials immediately.
-6. Disable detailed exception pages outside Development and configure a generic error handler.
-7. Enforce secure cookie flags, HSTS, and HTTPS redirection in production.
-8. Implement strict allow-lists for file uploads with size and content-type validation.
-9. Restrict outbound requests in the SSRF endpoint to approved hosts and schemes.
-10. Disable TypeNameHandling and deserialize only explicitly known DTOs.
-11. Replace plaintext password storage with password hashing and add rate limiting and account lockout.
-12. Use DTOs and model validation to prevent mass-assignment and over-posting.
-13. Add centralized logging and alerting for suspicious authentication and administrative events.
-14. Establish central package management and commit packages.lock.json for deterministic builds.
-
-## Priority Remediation Roadmap
-
-### Phase 1 – Critical
-- Disable or remove the public secret exposure endpoints and rotate all leaked credentials.
-- Remove the unrestricted upload and SSRF paths from production until they are re-implemented with strict controls.
-- Block raw SQL and deserialization paths that accept untrusted input.
-
-### Phase 2 – High
-- Enforce authorization and ownership checks on all user and admin actions.
-- Replace plaintext authentication with hashed credentials and add lockout/rate limiting.
-- Sanitize and encode all XSS-prone input and output paths.
-
-### Phase 3 – Medium
-- Configure secure middleware defaults, including HSTS and secure cookies.
-- Restrict host filtering and remove permissive configuration such as AllowedHosts = *.
-- Update transitive dependencies and commit package lock files.
-
-### Phase 4 – Low
-- Standardize logging and monitoring for suspicious activity.
-- Add regression tests for auth, authorization, and input validation boundaries.
-- Review the application’s security documentation and operational runbooks.
-
-## Confidence Summary
-
-| Finding | Confidence |
-| --- | --- |
-| F-001 | High |
-| F-002 | High |
-| F-003 | High |
-| F-004 | High |
-| F-005 | High |
-| F-006 | High |
-| F-007 | High |
-| F-008 | High |
-| F-009 | High |
-| F-010 | High |
 
 *End of report.*

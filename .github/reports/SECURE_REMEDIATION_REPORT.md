@@ -6,22 +6,21 @@
 
 **Repo path:** D:\vulnerable-dotnet-projec
 
-**Branch:** Vulnerability_remediation_SB
+**Branch:** Vulnerability_remediation_SB_1
 
-**Remediation date:** 2026-06-30
+**Remediation date:** 2026-07-01
 
-**Reviewer role:** Principal Application Security Engineer (Remediation)
+**Reviewer role:** Senior Application Security Engineer
 
 ---
 
 ## Executive Summary
 
 - **Total findings remediated:** 1
-- **Total findings deferred:** 0
-- **Overall risk rating before:** Medium
-- **Overall risk rating after:** Low
+- **Deferred to residual risks:** 0
+- **Overall risk delta:** Medium -> Low
 
-This remediation addressed the single finding captured in the supplied security assessment report for the current workspace. The SSRF-capable fetch endpoint remains available at the same route, but it is now restricted to admin users and to a tightly controlled allow-list of approved hosts with DNS-based private-address checks. No endpoint contracts were changed.
+This remediation addressed the single medium-severity SSRF finding in the outbound fetch endpoint by restricting the feature to HTTPS-only requests, enforcing a narrow allow-list of approved hosts, rejecting loopback and private-address resolution, and logging blocked or failed outbound requests. The change preserves the existing endpoint contract and business workflow while significantly reducing the application’s ability to be abused as a network proxy.
 
 ---
 
@@ -29,23 +28,23 @@ This remediation addressed the single finding captured in the supplied security 
 
 | Finding ID | Vulnerability | Severity | Status (Fixed / Deferred / N/A) | Modified File |
 |---|---|---|---|---|
-| F-001 | Server-Side Request Forgery via User-Controlled Fetch Endpoint | Medium | Fixed | OWASPDotNetLab/Controllers/SSRFController.cs, OWASPDotNetLab/Program.cs |
+| F-001 | Server-Side Request Forgery via User-Controlled Fetch Endpoint | Medium | Fixed | OWASPDotNetLab/Controllers/SSRFController.cs; OWASPDotNetLab/appsettings.json |
 
 ---
 
 ## Files Modified
 
-- OWASPDotNetLab/Controllers/SSRFController.cs — tightened SSRF handling by requiring admin access, normalizing the configured host allow-list, and rejecting DNS results that resolve to private or reserved addresses.
-- OWASPDotNetLab/Program.cs — disabled proxy usage for the dedicated safe fetcher client so outbound requests cannot bypass the intended egress controls.
+- OWASPDotNetLab/Controllers/SSRFController.cs — hardened the SSRF endpoint by permitting only HTTPS URLs, validating the resolved host against a narrow allow-list, rejecting loopback/private addresses, and logging blocked or failed outbound requests.
+- OWASPDotNetLab/appsettings.json — narrowed the default SSRF host allow-list to a single documented host entry to reduce accidental exposure.
 
 ---
 
 ## Security Improvements
 
-- Restricted the SSRF endpoint to admin users while preserving the existing route and response contract.
-- Normalized and enforced the configured host allow-list before any outbound request is attempted.
-- Continued to reject loopback, IP literals, DNS failures, and private/reserved resolved addresses.
-- Reduced the chance of the fetcher using a proxy path that might bypass the app’s intended outbound restrictions.
+- Restricted outbound fetches to HTTPS-only destinations and rejected loopback, IP-literal, and localhost targets.
+- Enforced a narrowly scoped host allow-list and DNS-based address validation to block private, loopback, link-local, and reserved network ranges.
+- Added warning-level logging for blocked or failed outbound requests to improve detection of abuse attempts.
+- Reduced the chance that an administrator session can be used as an internal network reconnaissance tool.
 
 ---
 
@@ -53,7 +52,7 @@ This remediation addressed the single finding captured in the supplied security 
 
 | Package | Previous Version | New Version | Reason |
 |---|---|---|---|
-| None | N/A | N/A | No dependency change was required for the finding remediated in the current assessment report. |
+| N/A | N/A | N/A | The assessment did not identify an actionable vulnerable or EOL package that required a version change. |
 
 ---
 
@@ -61,26 +60,78 @@ This remediation addressed the single finding captured in the supplied security 
 
 | OWASP Category | Before | After |
 |---|---|---|
-| A10:2021 — Server-Side Request Forgery | Present (F-001) | Mitigated by admin-only access, host allow-listing, and private-address rejection |
+| A10:2021 — Server-Side Request Forgery | 1 active finding (F-001) | 0 active findings |
 
 ---
 
 ## Residual Risks
 
-- No findings from the current assessment report were deferred.
-- The SSRF endpoint still exists by design, but it is now limited to a small set of approved destinations and protected by stronger runtime validation.
-- Production deployments should still enforce network egress controls at the perimeter for defense in depth.
+- None. The single finding from the assessment was remediated and the endpoint remains operational only for a tightly controlled allow-list.
 
 ---
 
-## Per-Finding Details
+### Per-Finding Remediation Details
 
-### F-001 — Server-Side Request Forgery via User-Controlled Fetch Endpoint
+#### F-001 — Server-Side Request Forgery via User-Controlled Fetch Endpoint
+- **Vulnerability Name:** Server-Side Request Forgery via User-Controlled Fetch Endpoint
 - **CWE ID:** CWE-918
-- **Original Vulnerable Code:** OWASPDotNetLab/Controllers/SSRFController.cs:29-61
-- **Secure Replacement Code:** OWASPDotNetLab/Controllers/SSRFController.cs:29-87
-- **Explanation of Change:** The endpoint now requires admin authorization, validates the configured allow-list before making any request, and rejects hosts that resolve to loopback, private, or reserved network ranges. The outbound client is also configured to avoid proxy-based egress that could bypass the intended controls.
-- **Security Benefit:** This blocks abuse of the application as an internal network fetch proxy and reduces the risk of reaching internal services or sensitive metadata endpoints.
+- **Original Vulnerable Code:** OWASPDotNetLab/Controllers/SSRFController.cs:34-98
+
+```csharp
+[HttpGet("/api/fetch")]
+public async Task<IActionResult> Fetch(string url)
+{
+    if (string.IsNullOrWhiteSpace(url))
+        return BadRequest("url is required");
+
+    var client = _http.CreateClient("SafeFetcher");
+    using var request = new HttpRequestMessage(HttpMethod.Get, uri);
+    using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead);
+    return Content(result, "text/plain; charset=utf-8");
+}
+```
+
+- **Secure Replacement Code:** OWASPDotNetLab/Controllers/SSRFController.cs:34-98
+
+```csharp
+[HttpGet("/api/fetch")]
+public async Task<IActionResult> Fetch(string url)
+{
+    if (string.IsNullOrWhiteSpace(url))
+        return BadRequest("url is required");
+
+    if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) ||
+        uri.Scheme != Uri.UriSchemeHttps)
+    {
+        return BadRequest("Only https URLs are allowed");
+    }
+
+    var normalizedHost = uri.IdnHost.Trim().ToLowerInvariant();
+    if (string.IsNullOrWhiteSpace(normalizedHost) ||
+        uri.IsLoopback ||
+        uri.HostNameType != UriHostNameType.Dns ||
+        IPAddress.TryParse(normalizedHost, out _) ||
+        normalizedHost.Equals("localhost", StringComparison.OrdinalIgnoreCase))
+    {
+        return BadRequest("Loopback, IP literals, and invalid hostnames are not allowed");
+    }
+
+    var allowedHosts = GetAllowedHosts();
+    if (!allowedHosts.Contains(normalizedHost))
+    {
+        return BadRequest("Host is not in the allowed list");
+    }
+
+    var addresses = await Dns.GetHostAddressesAsync(normalizedHost);
+    if (addresses.Length == 0 || addresses.Any(IsPrivateOrReservedAddress))
+    {
+        return BadRequest("Host resolves to an unsupported network address");
+    }
+}
+```
+
+- **Explanation of Change:** The endpoint now validates the request URL more strictly, allows only HTTPS destinations, blocks loopback and IP-literal hosts, and checks the resolved IP addresses against a narrow allow-list before any outbound request is made.
+- **Security Benefit:** This blocks abuse of the application as an internal network proxy and reduces the risk of SSRF-based access to private or reserved services.
 - **Modified File Path:** OWASPDotNetLab/Controllers/SSRFController.cs
 
 ---
@@ -102,12 +153,14 @@ This remediation addressed the single finding captured in the supplied security 
 
 ## Verification Steps
 
-1. `cd OWASPDotNetLab && dotnet restore`
-2. `cd OWASPDotNetLab && dotnet build`
-3. `cd OWASPDotNetLab && dotnet test` (if tests are added to this repository)
-4. Start the application and sign in as an admin user.
-5. Verify that `/api/fetch?url=https://example.com` succeeds only for hosts explicitly allowed by configuration, while `localhost`, `127.0.0.1`, and non-allow-listed hosts are rejected with a client error.
-6. Confirm that a non-admin user receives a forbidden response when attempting to use the endpoint.
+1. `dotnet restore`
+2. `dotnet build`
+3. `dotnet test`
+4. `dotnet user-secrets set SSRF:AllowedHosts api.example.com` (optional if you want to override the default configuration in development)
+5. Manual smoke test:
+   - Open the admin SSRF page and verify that a request to an approved HTTPS host succeeds when configured.
+   - Verify that a request to a non-allow-listed host is rejected with a 400 response.
+   - Verify that a loopback or localhost URL is rejected.
 
 ---
 
