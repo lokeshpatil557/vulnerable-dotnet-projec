@@ -1,4 +1,3 @@
-// NameSpace
 using System.Diagnostics;
 using System.Net;
 using System.Net.Http;
@@ -11,7 +10,6 @@ using OWASPDotNetLab.Data;
 using OWASPDotNetLab.Services;
 
 var builder = WebApplication.CreateBuilder(args);
-// builder= object of WebApplicationBuilder
 
 
 
