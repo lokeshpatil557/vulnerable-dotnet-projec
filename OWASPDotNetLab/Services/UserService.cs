@@ -1,54 +1,103 @@
 using OWASPDotNetLab.Data;
 using OWASPDotNetLab.Models;
+using Microsoft.AspNetCore.Identity;
+using Microsoft.Extensions.Logging;
 using System.Collections.Generic;
 using System.Linq;
 
 namespace OWASPDotNetLab.Services
 {
     /// <summary>
-    /// UserService - intentional code smells and vulnerabilities live here so
-    /// that static analysis tools can locate them through a clean service layer.
+    /// UserService - provides secure user authentication and management.
+    /// Passwords are hashed using ASP.NET Identity's PasswordHasher.
     /// </summary>
     public class UserService
     {
         private readonly AppDbContext _db;
+        private readonly PasswordHasher<User> _hasher;
+        private readonly ILogger<UserService> _logger;
 
-        public UserService(AppDbContext db)
+        public UserService(AppDbContext db, ILogger<UserService> logger)
         {
             _db = db;
+            _hasher = new PasswordHasher<User>();
+            _logger = logger;
         }
 
-        // VULNERABILITY:
-        // CWE-256: Plaintext Storage of a Password
-        // OWASP: A02:2021 - Cryptographic Failures
-        // Description: Passwords are compared using string equality against the
-        //              database-stored plaintext password. No hashing is performed.
-        // Example Attack: Any database dump reveals every password verbatim.
+        /// <summary>
+        /// Authenticates a user by verifying their hashed password.
+        /// </summary>
         public User Authenticate(string username, string password)
         {
-            return _db.Users.FirstOrDefault(u => u.Username == username && u.Password == password);
+            // Get user from database
+            var user = _db.Users.FirstOrDefault(u => u.Username == username);
+            
+            if (user == null)
+            {
+                _logger.LogWarning($"Login attempt for non-existent user: {username}");
+                return null;
+            }
+
+            // Verify hashed password using PasswordHasher
+            var verificationResult = _hasher.VerifyHashedPassword(user, user.Password, password);
+            
+            if (verificationResult == PasswordVerificationResult.Failed)
+            {
+                _logger.LogWarning($"Failed login attempt for user: {username}");
+                return null;
+            }
+
+            // Re-hash if algorithm has been upgraded
+            if (verificationResult == PasswordVerificationResult.SuccessRehashNeeded)
+            {
+                user.Password = _hasher.HashPassword(user, password);
+                _db.SaveChanges();
+                _logger.LogInformation($"Password rehashed for user: {username}");
+            }
+
+            _logger.LogInformation($"Successful login for user: {username}");
+            return user;
         }
 
         public User GetById(int id)
         {
-            return _db.Users.FirstOrDefault(u => u.Id == id);
+            var user = _db.Users.FirstOrDefault(u => u.Id == id);
+            if (user != null)
+            {
+                // Never return hashed password to callers
+                user.Password = null;
+            }
+            return user;
         }
 
         public List<User> GetAll()
         {
-            return _db.Users.ToList();
+            var users = _db.Users.ToList();
+            foreach (var user in users)
+            {
+                // Never return hashed passwords
+                user.Password = null;
+            }
+            return users;
         }
 
-        // VULNERABILITY:
-        // CWE-915: Improperly Controlled Modification of Dynamically-Determined Object Attributes
-        // OWASP: A08:2021 - Software and Data Integrity Failures (Mass Assignment)
-        // Description: Caller-supplied User objects are persisted verbatim, allowing
-        //              the caller to set Role, Balance, Id, etc.
-        // Example Attack: POST /api/register with { "username":"a","password":"b","role":"ADMIN","balance":999999 }
+        /// <summary>
+        /// Creates a new user with hashed password.
+        /// </summary>
         public User Create(User user)
         {
+            if (string.IsNullOrEmpty(user.Password))
+            {
+                throw new ArgumentException("Password cannot be empty");
+            }
+
+            // Hash password before storing
+            user.Password = _hasher.HashPassword(user, user.Password);
+            
             _db.Users.Add(user);
             _db.SaveChanges();
+            
+            _logger.LogInformation($"New user created: {user.Username}");
             return user;
         }
     }

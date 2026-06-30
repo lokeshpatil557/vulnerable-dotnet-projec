@@ -1,75 +1,97 @@
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Logging;
 using OWASPDotNetLab.Data;
 using OWASPDotNetLab.Models;
 using System.Linq;
+using System.Security.Claims;
 
 namespace OWASPDotNetLab.Controllers
 {
     /// <summary>
-    /// Admin endpoints. Intentionally expose sensitive configuration and
-    /// accept arbitrary state-changing actions without authorization.
+    /// Admin endpoints with proper authorization and security controls.
     /// </summary>
+    [Authorize(Roles = "ADMIN")]
     public class AdminController : Controller
     {
         private readonly AppDbContext _db;
-        private readonly IConfiguration _config;
+        private readonly ILogger<AdminController> _logger;
 
-        public AdminController(AppDbContext db, IConfiguration config)
+        public AdminController(AppDbContext db, ILogger<AdminController> logger)
         {
             _db = db;
-            _config = config;
+            _logger = logger;
         }
 
-        // VULNERABILITY:
-        // CWE-862: Missing Authorization
-        // OWASP: A01:2021 - Broken Access Control
-        // Description: Admin index has no [Authorize(Roles = "ADMIN")] attribute.
-        //              Any anonymous or authenticated user can reach it.
-        // Example Attack: GET /Admin/Index without being authenticated.
+        [Authorize(Roles = "ADMIN")]
         public IActionResult Index()
         {
+            _logger.LogInformation("Admin Index accessed by user: {0}", User?.Identity?.Name);
             var users = _db.Users.ToList();
             return View(users);
         }
 
-        // VULNERABILITY:
-        // CWE-200: Exposure of Sensitive Information to an Unauthorized Actor
-        // OWASP: A05:2021 - Security Misconfiguration / Sensitive Data Exposure
-        // Description: Returns the full IConfiguration tree including API keys,
-        //              JWT signing secrets, and database connection strings.
-        // Example Attack: GET /api/config dumps every secret in appsettings.json.
-        [HttpGet("/api/config")]
-        public IActionResult Config()
-        {
-            return Ok(_config.AsEnumerable());
-        }
-
-        // VULNERABILITY:
-        // CWE-285: Improper Authorization
-        // OWASP: A04:2021 - Insecure Design
-        // Description: Money transfer trusts client-supplied fromUserId, toUserId,
-        //              and amount. No ownership verification, no transaction log,
-        //              no authentication required.
-        // Example Attack: POST /api/transfer fromUserId=1&toUserId=999&amount=999999
+        [Authorize(Roles = "ADMIN")]
         [HttpPost("/api/transfer")]
         public IActionResult Transfer(int fromUserId, int toUserId, decimal amount)
         {
+            // 1. Get current user ID from claims
+            var currentUserIdClaim = User.FindFirst(ClaimTypes.NameIdentifier);
+            if (currentUserIdClaim == null || !int.TryParse(currentUserIdClaim.Value, out var currentUserId))
+            {
+                _logger.LogWarning("Transfer attempt with invalid user claims");
+                return Unauthorized();
+            }
+
+            // 2. Verify ownership: user can only transfer from their own account
+            if (currentUserId != fromUserId)
+            {
+                _logger.LogWarning($"Unauthorized transfer attempt: User {currentUserId} tried to transfer from account {fromUserId}");
+                return Forbid();
+            }
+
+            // 3. Validate amount
+            if (amount <= 0)
+            {
+                _logger.LogWarning($"Invalid transfer amount: {amount}");
+                return BadRequest("Amount must be greater than zero");
+            }
+
+            // 4. Get accounts
             var from = _db.Users.FirstOrDefault(u => u.Id == fromUserId);
             var to   = _db.Users.FirstOrDefault(u => u.Id == toUserId);
 
             if (from == null || to == null)
+            {
+                _logger.LogWarning($"Transfer failed: Invalid accounts - from: {fromUserId}, to: {toUserId}");
                 return BadRequest("Invalid accounts");
+            }
 
-            // VULNERABILITY: CWE-778 / A09 - No audit log of the transfer
+            // 5. Check sufficient balance
+            if (from.Balance < amount)
+            {
+                _logger.LogWarning($"Transfer failed: Insufficient balance. User {currentUserId} has {from.Balance}, tried to transfer {amount}");
+                return BadRequest("Insufficient balance");
+            }
+
+            // 6. Log transfer initiation
+            _logger.LogInformation($"Transfer initiated: User {from.Username} (ID: {fromUserId}) transferring {amount} to {to.Username} (ID: {toUserId})");
+
+            // 7. Execute transfer
             from.Balance -= amount;
             to.Balance   += amount;
-
             _db.SaveChanges();
+
+            // 8. Log success
+            _logger.LogInformation($"Transfer completed successfully: {fromUserId} -> {toUserId}, Amount: {amount}");
 
             return Ok(new
             {
-                fromUser = from.Username, fromBalance = from.Balance,
-                toUser   = to.Username,   toBalance   = to.Balance,
+                success = true,
+                fromUser = from.Username,
+                fromBalance = from.Balance,
+                toUser = to.Username,
+                toBalance = to.Balance,
                 amount
             });
         }
