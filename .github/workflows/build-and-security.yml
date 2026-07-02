@@ -136,7 +136,7 @@ jobs:
       - name: nvidia-scan
         id: nvidia_scan
         env:
-          NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
+          NVIDIA_API_KEY: ${{ secrets.NVIDIAAPIKEY }}
           SYSTEM_PROMPT_FILE: .github/agents/vulnerability-scanner.md
         run: |
           set -euo pipefail
@@ -271,7 +271,7 @@ jobs:
       - name: nvidia-remediate
         id: nvidia_remediate
         env:
-          NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
+          NVIDIA_API_KEY: ${{ secrets.NVIDIAAPIKEY }}
           SYSTEM_PROMPT_FILE: .github/agents/vulnerability-remediator.md
         run: |
           set -euo pipefail
