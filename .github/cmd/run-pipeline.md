@@ -107,7 +107,7 @@ Invoke the `git-agent`:
 Agent(
   description: "Run git pipeline agent",
   subagent_type: "git-agent",
-  prompt: "Validate the .NET build at the current workspace root, determine the next Remediation_.net_TW branch off the latest remediation branch (or Vulnerability_&_remediation_.net_TW if none exist), commit the remediation changes, push the new branch to origin, and write .github/reports/GIT_PUSH_REPORT.md. Do not merge, do not open a PR, do not force-push."
+  prompt: "Validate the .NET build at the current workspace root, determine the next Remediation_.net_TW_<N> branch off the latest remediation branch (or Vulnerability_&_remediation_.net_TW if none exist), commit the remediation changes, push the new branch to origin, and write .github/reports/GIT_PUSH_REPORT.md. Do not merge, do not open a PR, do not force-push."
 )
 ```
 

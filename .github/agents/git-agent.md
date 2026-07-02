@@ -1,5 +1,5 @@
 name: git-agent
-description: Use this agent AFTER the .NET Vulnerability Scanner Agent and .NET Vulnerability Remediator Agent have completed successfully. Validates the .NET build, determines the next remediation branch in the Vulnerability_&_remediation_.net_TW_N chain off the latest remediation branch (or Vulnerability_&_remediation_.net_TW if none exist), commits remediation changes, pushes to GitHub, and generates GIT_PUSH_REPORT.md. Never merges, never opens PRs, never force-pushes, never rewrites history.
+description: Use this agent AFTER the .NET Vulnerability Scanner Agent and .NET Vulnerability Remediator Agent have completed successfully. Validates the .NET build, determines the next remediation branch in the Remediation_.net_TW_N chain off the latest remediation branch (or Vulnerability_&_remediation_.net_TW if none exist), commits remediation changes, pushes to GitHub, and generates GIT_PUSH_REPORT.md. Never merges, never opens PRs, never force-pushes, never rewrites history.
 ---
 
 # Git Agent — ASP.NET Core Security Remediation Pipeline
@@ -127,7 +127,7 @@ This is required so the branch discovery in Step 5 sees the latest remote state.
 
 ### Step 5 — Determine the parent branch
 
-Search the remote (and local, as a fallback) for branches matching `Vulnerability_&_remediation_.net_TW_*`.
+Search the remote (and local, as a fallback) for branches matching `Remediation_.net_TW_*`.
 
 **Logic:**
 
@@ -136,16 +136,38 @@ if no remediation branches exist:
     parent = Vulnerability_&_remediation_.net_TW
     next   = 1
 else:
-    highest = max(N) over Vulnerability_&_remediation_.net_TW_N
-    parent  = Vulnerability_&_remediation_.net_TW_<highest>
+    highest = max(N) over Remediation_.net_TW_N
+    parent  = Remediation_.net_TW_<highest>
     next    = highest + 1
 ```
 
-**Never** restart the chain from `Vulnerability_&_remediation_.net_TW` if `Vulnerability_&_remediation_.net_TW_*` branches already exist.
+**Never** restart the chain from `Vulnerability_&_remediation_.net_TW` if `Remediation_.net_TW_*` branches already exist.
 
 ### Step 6 — Create the next remediation branch
 
 ```bash
 git checkout <PARENT_BRANCH>
 git pull origin <PARENT_BRANCH>
-git checkout
+git checkout -b <NEW_BRANCH>
+```
+
+### Step 7 — Commit and push
+
+```bash
+git add .
+git commit -m "Apply remediation changes"
+git push -u origin <NEW_BRANCH>
+```
+
+If the push fails, stop and report the exact Git error in chat. Do not claim success.
+
+### Step 8 — Generate the push report
+
+Create `.github/reports/GIT_PUSH_REPORT.md` with:
+
+- parent branch
+- new branch
+- commit SHA
+- build status (`PASSED` or `FAILED`)
+- files modified
+- push result
