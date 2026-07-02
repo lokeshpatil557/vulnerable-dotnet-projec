@@ -191,19 +191,27 @@ jobs:
           echo "=== NVIDIA SCAN: Preparing request ==="
           echo "Payload size: $(wc -c < "$USER_PAYLOAD") bytes"
 
-          REQUEST_BODY=$(jq -n \
-            --arg model  "$NVIDIA_MODEL" \
-            --arg sys    "$SYSTEM_PROMPT" \
-            --arg user   "$(cat "$USER_PAYLOAD")" \
-            --argjson temp  "$NVIDIA_TEMPERATURE" \
-            --argjson mtok "$NVIDIA_MAX_TOKENS" \
-            '{model: $model, temperature: $temp, max_tokens: $mtok,
-              messages: [
-                {role: "system", content: $sys},
-                {role: "user",   content: $user}
-              ]}')
+          REQUEST_BODY_FILE=$(mktemp)
+          python3 - "$REQUEST_BODY_FILE" "$NVIDIA_MODEL" "$SYSTEM_PROMPT" "$USER_PAYLOAD" "$NVIDIA_TEMPERATURE" "$NVIDIA_MAX_TOKENS" <<'PY'
+          import json
+          import pathlib
+          import sys
 
-          echo "Request body size: $(echo "$REQUEST_BODY" | wc -c) bytes"
+          request_path, model, system_prompt, user_payload_path, temperature, max_tokens = sys.argv[1:]
+          user_payload = pathlib.Path(user_payload_path).read_text(encoding='utf-8', errors='replace')
+          payload = {
+              "model": model,
+              "temperature": float(temperature),
+              "max_tokens": int(max_tokens),
+              "messages": [
+                  {"role": "system", "content": system_prompt},
+                  {"role": "user", "content": user_payload},
+              ],
+          }
+          pathlib.Path(request_path).write_text(json.dumps(payload), encoding='utf-8')
+          PY
+
+          echo "Request body size: $(wc -c < "$REQUEST_BODY_FILE") bytes"
 
           RESPONSE_FILE=$(mktemp)
           echo "=== NVIDIA SCAN: Calling API ==="
@@ -214,7 +222,7 @@ jobs:
             --connect-timeout 20 \
             --max-time 180 \
             -X POST "$NVIDIA_BASE_URL" \
-            -d "$REQUEST_BODY")
+            --data-binary "@$REQUEST_BODY_FILE")
           CURL_RC=$?
           set -e
 
@@ -333,19 +341,27 @@ jobs:
           echo "Payload size: $(wc -c < "$USER_PAYLOAD") bytes"
           echo "=================================="
 
-          REQUEST_BODY=$(jq -n \
-            --arg model  "$NVIDIA_MODEL" \
-            --arg sys    "$SYSTEM_PROMPT" \
-            --arg user   "$(cat "$USER_PAYLOAD")" \
-            --argjson temp  "$NVIDIA_TEMPERATURE" \
-            --argjson mtok "$NVIDIA_MAX_TOKENS" \
-            '{model: $model, temperature: $temp, max_tokens: $mtok,
-              messages: [
-                {role: "system", content: $sys},
-                {role: "user",   content: $user}
-              ]}')
+          REQUEST_BODY_FILE=$(mktemp)
+          python3 - "$REQUEST_BODY_FILE" "$NVIDIA_MODEL" "$SYSTEM_PROMPT" "$USER_PAYLOAD" "$NVIDIA_TEMPERATURE" "$NVIDIA_MAX_TOKENS" <<'PY'
+          import json
+          import pathlib
+          import sys
 
-          echo "Request body size: $(echo "$REQUEST_BODY" | wc -c) bytes"
+          request_path, model, system_prompt, user_payload_path, temperature, max_tokens = sys.argv[1:]
+          user_payload = pathlib.Path(user_payload_path).read_text(encoding='utf-8', errors='replace')
+          payload = {
+              "model": model,
+              "temperature": float(temperature),
+              "max_tokens": int(max_tokens),
+              "messages": [
+                  {"role": "system", "content": system_prompt},
+                  {"role": "user", "content": user_payload},
+              ],
+          }
+          pathlib.Path(request_path).write_text(json.dumps(payload), encoding='utf-8')
+          PY
+
+          echo "Request body size: $(wc -c < "$REQUEST_BODY_FILE") bytes"
           echo "=== NVIDIA REMEDIATE: Calling API ==="
 
           RESPONSE_FILE=$(mktemp)
@@ -356,7 +372,7 @@ jobs:
             --connect-timeout 20 \
             --max-time 180 \
             -X POST "$NVIDIA_BASE_URL" \
-            -d "$REQUEST_BODY")
+            --data-binary "@$REQUEST_BODY_FILE")
           CURL_RC=$?
           set -e
 
@@ -477,6 +493,7 @@ jobs:
       #     jobs are the only places the model is used.
       # -----------------------------------------------------------
       - name: nvidia-push
+        if: github.event_name != 'pull_request'
         id: nvidia_push
         env:
           # Family prefix for the chain steps created by this workflow.
@@ -651,7 +668,7 @@ jobs:
           echo "commit=${COMMIT_SHA}"   >> "$GITHUB_OUTPUT"
 
       - name: Upload git push report
-        if: always() && hashFiles(env.PUSH_REPORT) != ''
+        if: always() && github.event_name != 'pull_request' && hashFiles(env.PUSH_REPORT) != ''
         uses: actions/upload-artifact@v4
         with:
           name: git-push-report
@@ -667,7 +684,7 @@ jobs:
       #     so the reports land where the developer is looking.
       # -----------------------------------------------------------
       - name: Commit reports back to trigger branch
-        if: always() && hashFiles(env.ASSESSMENT_REPORT, env.REMEDIATION_REPORT) != ''
+        if: always() && github.event_name != 'pull_request' && hashFiles(env.ASSESSMENT_REPORT, env.REMEDIATION_REPORT) != ''
         run: |
           set -euo pipefail
           git config user.name  "github-actions[bot]"
@@ -676,7 +693,7 @@ jobs:
           # Recover the original trigger branch. After nvidia-push the
           # runner is checked out on the parent chain step, so we have
           # to switch back to the branch the workflow was launched from.
-          TRIGGER_BRANCH="${GITHUB_REF_NAME}"
+          TRIGGER_BRANCH="${GITHUB_HEAD_REF:-${GITHUB_REF_NAME}}"
           if [ -z "$TRIGGER_BRANCH" ] || [ "$TRIGGER_BRANCH" = "null" ]; then
             echo "::error::GITHUB_REF_NAME is empty — cannot determine trigger branch."
             exit 1
