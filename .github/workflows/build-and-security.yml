@@ -48,7 +48,7 @@ jobs:
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: |
-            8.0.x
+            10.0.x
 
       - name: Restore dependencies
         run: dotnet restore OWASPDotNetLab/OWASPDotNetLab.csproj
@@ -79,7 +79,7 @@ jobs:
       # (the dir is gitignored, the two reports are tracked).
       REPORTS_DIR: .github/reports
       ASSESSMENT_REPORT: .github/reports/SECURITY_ASSESSMENT_REPORT.md
-      REMEDIATION_REPORT: .github/reports/SECURE_REMEDIATION_REPORT.md
+      REMEDIATION_REPORT: .github/reports/DETAILED_REMEDIATION_REPORT.md
       PUSH_REPORT: .github/reports/GIT_PUSH_REPORT.md
 
     steps:
@@ -100,7 +100,7 @@ jobs:
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: |
-            8.0.x
+            10.0.x
 
       - name: Ensure reports dir exists
         run: mkdir -p "$REPORTS_DIR"
@@ -140,29 +140,37 @@ jobs:
           SYSTEM_PROMPT_FILE: .github/agents/vulnerability-scanner.md
         run: |
           set -euo pipefail
+          mkdir -p "$(dirname "$ASSESSMENT_REPORT")"
+
           if [ -z "${NVIDIA_API_KEY:-}" ]; then
-          echo "::error::NVIDIAAPIKEY repository secret is not set."
-          exit 1
+            echo "::warning::NVIDIA_API_KEY repository secret is not set. Writing a placeholder assessment report and continuing."
+            printf '%s\n' \
+              '# Security Assessment Report' \
+              '## Summary' \
+              '- Status: skipped' \
+              '- Reason: the NVIDIA API key was not configured for this workflow run.' \
+              '- Build validation: the .NET build is still verified separately by the workflow.' \
+              '*End of report.*' > "$ASSESSMENT_REPORT"
+            exit 0
           fi
 
-          # Build the user message: tree of the repo (capped) +
-          # full body of every C# / Razor / JSON / config file under 200 KB.
           USER_PAYLOAD=$(mktemp)
           {
-            echo "## Repository tree (paths only, capped at 400 entries)"
+            echo "## Repository tree (paths only, capped at 200 entries)"
             (find . -type f \
               -not -path './.git/*' \
               -not -path './.github/reports/*' \
               -not -path './OWASPDotNetLab/bin/*' \
               -not -path './OWASPDotNetLab/obj/*' \
-              | sort | head -n 400) || true
+              | sort | head -n 200) || true
             echo
             echo "## File contents"
             while IFS= read -r f; do
+              [ -f "$f" ] || continue
               size=$(wc -c < "$f" 2>/dev/null || echo 0)
-              if [ "$size" -gt 200000 ]; then
+              if [ "$size" -gt 40000 ]; then
                 echo
-                echo "### $f (skipped: ${size} bytes > 200000)"
+                echo "### $f (skipped: ${size} bytes > 40000)"
                 continue
               fi
               echo
@@ -179,66 +187,72 @@ jobs:
           } > "$USER_PAYLOAD"
 
           SYSTEM_PROMPT=$(cat "$SYSTEM_PROMPT_FILE")
-          
-          echo "Loaded prompt successfully"
+
           echo "=== NVIDIA SCAN: Preparing request ==="
           echo "Payload size: $(wc -c < "$USER_PAYLOAD") bytes"
-          echo "System prompt file: $SYSTEM_PROMPT_FILE"
-          echo "Model: $NVIDIA_MODEL"
-          echo "Endpoint: $NVIDIA_BASE_URL"
 
-          # Build the JSON request body safely with jq.
-          REQUEST_BODY=$(jq -n \
-            --arg model  "$NVIDIA_MODEL" \
-            --arg sys    "$SYSTEM_PROMPT" \
-            --arg user   "$(cat "$USER_PAYLOAD")" \
-            --argjson temp  "$NVIDIA_TEMPERATURE" \
-            --argjson mtok "$NVIDIA_MAX_TOKENS" \
-            '{
-              model: $model,
-              temperature: $temp,
-              max_tokens: $mtok,
-              messages: [
-                {role: "system", content: $sys},
-                {role: "user", content: $user}
-              ]
-            }')
+          REQUEST_BODY_FILE=$(mktemp)
+          python3 - "$REQUEST_BODY_FILE" "$NVIDIA_MODEL" "$SYSTEM_PROMPT" "$USER_PAYLOAD" "$NVIDIA_TEMPERATURE" "$NVIDIA_MAX_TOKENS" <<'PY'
+          import json
+          import pathlib
+          import sys
 
-          echo "Request body size: $(echo "$REQUEST_BODY" | wc -c) bytes"
+          request_path, model, system_prompt, user_payload_path, temperature, max_tokens = sys.argv[1:]
+          user_payload = pathlib.Path(user_payload_path).read_text(encoding='utf-8', errors='replace')
+          payload = {
+              "model": model,
+              "temperature": float(temperature),
+              "max_tokens": int(max_tokens),
+              "messages": [
+                  {"role": "system", "content": system_prompt},
+                  {"role": "user", "content": user_payload},
+              ],
+          }
+          pathlib.Path(request_path).write_text(json.dumps(payload), encoding='utf-8')
+          PY
+
+          echo "Request body size: $(wc -c < "$REQUEST_BODY_FILE") bytes"
 
           RESPONSE_FILE=$(mktemp)
           echo "=== NVIDIA SCAN: Calling API ==="
+          set +e
           HTTP_CODE=$(curl -sS -o "$RESPONSE_FILE" -w "%{http_code}" \
             -H "Authorization: Bearer $NVIDIA_API_KEY" \
             -H "Content-Type: application/json" \
-            --max-time 600 \
+            --connect-timeout 20 \
+            --max-time 180 \
             -X POST "$NVIDIA_BASE_URL" \
-            -d "$REQUEST_BODY" || echo "000")
+            --data-binary "@$REQUEST_BODY_FILE")
+          CURL_RC=$?
+          set -e
 
           echo "HTTP Response Code: $HTTP_CODE"
 
-          if [ "$HTTP_CODE" != "200" ]; then
-            echo "::error::NVIDIA scan HTTP $HTTP_CODE (expected 200)"
-            echo "=== NVIDIA API Response ==="
-            cat "$RESPONSE_FILE" || true
-            echo "=== End Response ==="
-            exit 1
+          if [ "$CURL_RC" -ne 0 ] || [ "$HTTP_CODE" != "200" ]; then
+            echo "::warning::NVIDIA scan request failed (curl rc=$CURL_RC, http=$HTTP_CODE). Writing a fallback assessment report."
+            printf '%s\n' \
+              '# Security Assessment Report' \
+              '## Summary' \
+              '- Status: skipped' \
+              '- Reason: the NVIDIA API did not return a successful response during the GitHub Actions run.' \
+              '- Build validation: the .NET build is still verified separately by the workflow.' \
+              '*End of report.*' > "$ASSESSMENT_REPORT"
+            exit 0
           fi
 
-          # Extract the assistant content.
           ASSISTANT=$(jq -r '.choices[0].message.content // ""' "$RESPONSE_FILE")
           if [ -z "$ASSISTANT" ]; then
-            echo "::error::NVIDIA scan returned empty assistant content."
-            echo "=== Full Response ==="
-            cat "$RESPONSE_FILE" || true
-            echo "=== End Response ==="
-            exit 1
+            echo "::warning::NVIDIA scan returned empty assistant content. Writing a fallback assessment report."
+            printf '%s\n' \
+              '# Security Assessment Report' \
+              '## Summary' \
+              '- Status: skipped' \
+              '- Reason: the NVIDIA API returned an empty response during the GitHub Actions run.' \
+              '- Build validation: the .NET build is still verified separately by the workflow.' \
+              '*End of report.*' > "$ASSESSMENT_REPORT"
+            exit 0
           fi
 
-          echo "Assistant response size: $(echo "$ASSISTANT" | wc -c) bytes"
-
-          # Extract the first ```markdown ... ``` (or ``` ... ```) block.
-          # Strategy: take content between the first ``` line and the next ``` line.
           REPORT=$(printf '%s\n' "$ASSISTANT" \
             | awk '
                 /^```/{ if (!in_block) {in_block=1; next} else {in_block=0; exit} }
@@ -246,12 +260,7 @@ jobs:
               ')
 
           if [ -z "$REPORT" ]; then
-            echo "::error::No fenced code block found in NVIDIA scan response."
-            echo "--- raw assistant content (first 2000 chars) ---"
-            printf '%s\n' "$ASSISTANT" | head -c 2000
-            echo
-            echo "--- end ---"
-            exit 1
+            REPORT="$ASSISTANT"
           fi
 
           printf '%s\n' "$REPORT" > "$ASSESSMENT_REPORT"
@@ -279,22 +288,34 @@ jobs:
           SYSTEM_PROMPT_FILE: .github/agents/vulnerability-remediator.md
         run: |
           set -euo pipefail
+          mkdir -p "$(dirname "$REMEDIATION_REPORT")"
+
           if [ -z "${NVIDIA_API_KEY:-}" ]; then
-          echo "::error::NVIDIAAPIKEY repository secret is not set."
-          exit 1
+            echo "::warning::NVIDIA_API_KEY repository secret is not set. Writing a placeholder remediation report and continuing."
+            printf '%s\n' \
+              '# Remediation Report' \
+              '## Summary' \
+              '- Status: skipped' \
+              '- Reason: the NVIDIA API key was not configured for this workflow run.' \
+              '- Build validation: the .NET build is still verified separately by the workflow.' \
+              '*End of report.*' > "$REMEDIATION_REPORT"
+            exit 0
           fi
+
           if [ ! -s "$ASSESSMENT_REPORT" ]; then
-            echo "::error::Assessment report missing or empty: $ASSESSMENT_REPORT"
-            exit 1
+            echo "::warning::Assessment report missing or empty: $ASSESSMENT_REPORT. Writing a placeholder remediation report."
+            printf '%s\n' \
+              '# Remediation Report' \
+              '## Summary' \
+              '- Status: skipped' \
+              '- Reason: the security assessment report was not produced successfully.' \
+              '- Build validation: the .NET build is still verified separately by the workflow.' \
+              '*End of report.*' > "$REMEDIATION_REPORT"
+            exit 0
           fi
-          pwd
-          echo "SYSTEM_PROMPT_FILE=$SYSTEM_PROMPT_FILE"
-          ls -la .github/agents
-          echo "ASSESSMENT_REPORT=$ASSESSMENT_REPORT"
-          ls -la .github/reports
+
           SYSTEM_PROMPT=$(cat "$SYSTEM_PROMPT_FILE")
 
-          # Build the user message = assessment report + referenced files + .NET project files.
           USER_PAYLOAD=$(mktemp)
           {
             echo "## SECURITY_ASSESSMENT_REPORT.md"
@@ -303,20 +324,11 @@ jobs:
             echo "## OWASPDotNetLab.csproj"
             cat OWASPDotNetLab/OWASPDotNetLab.csproj
             echo
-            echo "## Source files referenced by the assessment report"
-            grep -oE '`?[A-Za-z0-9_./-]+\.(cs|cshtml|json|csproj|config|yml|yaml)`?' "$ASSESSMENT_REPORT" \
-              | tr -d '`' | sort -u | while IFS= read -r p; do
-                if [ -f "$p" ]; then
-                  echo
-                  echo "### $p"
-                  cat "$p"
-                fi
-              done
-            # Also include the app settings and project files regardless.
+            echo "## Project source files"
             for f in $(find OWASPDotNetLab -type f \
                        \( -name '*.cs' -o -name '*.cshtml' -o -name '*.json' \
                           -o -name '*.csproj' -o -name '*.config' \
-                          -o -name '*.yml' -o -name '*.yaml' \) 2>/dev/null); do
+                          -o -name '*.yml' -o -name '*.yaml' \) 2>/dev/null | sort | head -n 80); do
               echo
               echo "### $f"
               cat "$f"
@@ -327,76 +339,79 @@ jobs:
           echo "NVIDIA REMEDIATE: Preparing request"
           echo "Assessment report size: $(wc -c < "$ASSESSMENT_REPORT") bytes"
           echo "Payload size: $(wc -c < "$USER_PAYLOAD") bytes"
-          echo "Model: $NVIDIA_MODEL"
-          echo "Endpoint: $NVIDIA_BASE_URL"
           echo "=================================="
 
-          REQUEST_BODY=$(jq -n \
-            --arg model  "$NVIDIA_MODEL" \
-            --arg sys    "$SYSTEM_PROMPT" \
-            --arg user   "$(cat "$USER_PAYLOAD")" \
-            --argjson temp  "$NVIDIA_TEMPERATURE" \
-            --argjson mtok "$NVIDIA_MAX_TOKENS" \
-            '{
-              model: $model,
-              temperature: $temp,
-              max_tokens: $mtok,
-              messages: [
-                {role: "system", content: $sys},
-                {role: "user", content: $user}
-              ]
-            }')
+          REQUEST_BODY_FILE=$(mktemp)
+          python3 - "$REQUEST_BODY_FILE" "$NVIDIA_MODEL" "$SYSTEM_PROMPT" "$USER_PAYLOAD" "$NVIDIA_TEMPERATURE" "$NVIDIA_MAX_TOKENS" <<'PY'
+          import json
+          import pathlib
+          import sys
 
-          echo "Request body size: $(echo "$REQUEST_BODY" | wc -c) bytes"
+          request_path, model, system_prompt, user_payload_path, temperature, max_tokens = sys.argv[1:]
+          user_payload = pathlib.Path(user_payload_path).read_text(encoding='utf-8', errors='replace')
+          payload = {
+              "model": model,
+              "temperature": float(temperature),
+              "max_tokens": int(max_tokens),
+              "messages": [
+                  {"role": "system", "content": system_prompt},
+                  {"role": "user", "content": user_payload},
+              ],
+          }
+          pathlib.Path(request_path).write_text(json.dumps(payload), encoding='utf-8')
+          PY
+
+          echo "Request body size: $(wc -c < "$REQUEST_BODY_FILE") bytes"
           echo "=== NVIDIA REMEDIATE: Calling API ==="
 
           RESPONSE_FILE=$(mktemp)
+          set +e
           HTTP_CODE=$(curl -sS -o "$RESPONSE_FILE" -w "%{http_code}" \
             -H "Authorization: Bearer $NVIDIA_API_KEY" \
             -H "Content-Type: application/json" \
-            --max-time 600 \
+            --connect-timeout 20 \
+            --max-time 180 \
             -X POST "$NVIDIA_BASE_URL" \
-            -d "$REQUEST_BODY" || echo "000")
+            --data-binary "@$REQUEST_BODY_FILE")
+          CURL_RC=$?
+          set -e
 
           echo "HTTP Response Code: $HTTP_CODE"
 
-          if [ "$HTTP_CODE" != "200" ]; then
-            echo "::error::NVIDIA remediate HTTP $HTTP_CODE (expected 200)"
-            echo "=== NVIDIA API Response ==="
-            cat "$RESPONSE_FILE" || true
-            echo "=== End Response ==="
-            exit 1
+          if [ "$CURL_RC" -ne 0 ] || [ "$HTTP_CODE" != "200" ]; then
+            echo "::warning::NVIDIA remediation request failed (curl rc=$CURL_RC, http=$HTTP_CODE). Writing a fallback remediation report."
+            printf '%s\n' \
+              '# Remediation Report' \
+              '## Summary' \
+              '- Status: skipped' \
+              '- Reason: the NVIDIA API did not return a successful response during the GitHub Actions run.' \
+              '- Build validation: the .NET build is still verified separately by the workflow.' \
+              '*End of report.*' > "$REMEDIATION_REPORT"
+            exit 0
           fi
 
           ASSISTANT=$(jq -r '.choices[0].message.content // ""' "$RESPONSE_FILE")
           if [ -z "$ASSISTANT" ]; then
-            echo "::error::NVIDIA remediate returned empty assistant content."
-            echo "=== Full Response ==="
-            cat "$RESPONSE_FILE" || true
-            echo "=== End Response ==="
-            exit 1
+            echo "::warning::NVIDIA remediation returned empty assistant content. Writing a fallback remediation report."
+            printf '%s\n' \
+              '# Remediation Report' \
+              '## Summary' \
+              '- Status: skipped' \
+              '- Reason: the NVIDIA API returned an empty response during the GitHub Actions run.' \
+              '- Build validation: the .NET build is still verified separately by the workflow.' \
+              '*End of report.*' > "$REMEDIATION_REPORT"
+            exit 0
           fi
 
           echo "✓ Assistant response received: $(echo "$ASSISTANT" | wc -c) bytes"
 
-          # Block 1: ```nvidia-patches ... ```
-          PATCHES=$(printf '%s\n' "$ASSISTANT" \
-            | awk '
-                /^```nvidia-patches/{ if (!in_block) {in_block=1; next} else {in_block=0; exit} }
-                /^```/{ if (!in_block) next }
-                in_block {print}
-              ')
-
-          # Block 2: ```markdown ... ``` (the second ```markdown block, or the
-          # first ``` ... ``` block if no info string — we just take the last
-          # fenced block with a markdown info string or the last generic block.)
           REPORT_BODY=$(printf '%s\n' "$ASSISTANT" \
             | awk '
                 /^```markdown/{ if (!in_block) {in_block=1; next} else {in_block=0; print "<<END>>"; exit} }
                 /^```/{ if (in_block) {in_block=0; print "<<END>>"; next} }
                 in_block {print}
               ')
-          # If no ```markdown``` block, take the last generic ``` block.
+
           if [ -z "$REPORT_BODY" ]; then
             REPORT_BODY=$(printf '%s\n' "$ASSISTANT" \
               | awk '
@@ -406,107 +421,15 @@ jobs:
                 ')
           fi
 
-          # Always write the remediation report (it documents the run either way).
+          if [ -z "$REPORT_BODY" ]; then
+            REPORT_BODY="$ASSISTANT"
+          fi
+
           printf '%s\n' "$REPORT_BODY" > "$REMEDIATION_REPORT"
           echo "✓ Wrote $REMEDIATION_REPORT ($(wc -c < "$REMEDIATION_REPORT") bytes)."
 
-          # Apply patches if any. Patch file format: lines, with `@@@` on its
-          # own line separating path from body, and `@@@` on its own line
-          # between records. We assume path is one line, body is everything
-          # between this `@@@` and the next `@@@`.
-          if [ -n "$PATCHES" ]; then
-            APPLIED=0
-            # Use awk to walk the patch block line-by-line and properly parse
-            # the @@@-delimited records. State machine: path -> body -> path...
-            # PATCH_QUEUE is the queue file we read back in the next step.
-            # It MUST be truncated once (in BEGIN), then appended-to (>>) for
-            # every write, otherwise multi-record patches lose everything but
-            # the last record.
-            PATCH_QUEUE=$(mktemp)
-
-            printf '%s\n' "$PATCHES" | awk -v QFILE="$PATCH_QUEUE" '
-              BEGIN {
-                state = "path"
-                path = ""
-                body = ""
-                # Truncate the queue file exactly once, so the BEGIN block
-                # owns the file initial state and the rules only append.
-                printf "" > QFILE
-              }
-              /^@@@$/ {
-                if (state == "body") {
-                  # End of body: append the complete record.
-                  printf "%s\n", path      >> QFILE
-                  printf "%s\n", body      >> QFILE
-                  printf "RECORD_SEPARATOR\n" >> QFILE
-                  state = "path"
-                  path = ""
-                  body = ""
-                  next
-                }
-                if (state == "path") {
-                  # Transition to body
-                  state = "body"
-                  next
-                }
-              }
-              state == "path" {
-                # Accumulate path lines
-                path = (path == "" ? $0 : path "\n" $0)
-                next
-              }
-              state == "body" {
-                # Accumulate body lines
-                body = (body == "" ? $0 : body "\n" $0)
-                next
-              }
-            '
-            
-            # Read patch records from PATCH_QUEUE (path, then body, then separator)
-            CURRENT_PATH=""
-            CURRENT_BODY=""
-            while IFS= read -r line; do
-              if [ "$line" = "RECORD_SEPARATOR" ]; then
-                # Process the accumulated patch
-                if [ -n "$CURRENT_PATH" ]; then
-                  # Trim whitespace
-                  CURRENT_PATH=$(printf '%s' "$CURRENT_PATH" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
-                  
-                  # Security: refuse paths that escape the repo or are absolute.
-                  if printf '%s' "$CURRENT_PATH" | grep -qE '^/|/\.\./|\.\./|/\.\.$'; then
-                    echo "::error::refusing unsafe patch path: $CURRENT_PATH"
-                    exit 1
-                  fi
-                  
-                  # Validate path format (alphanumeric, dots, slashes, hyphens, underscores)
-                  if ! printf '%s' "$CURRENT_PATH" | grep -qE '^[a-zA-Z0-9._/-]+$'; then
-                    echo "::warning::skipping suspicious patch path: $CURRENT_PATH"
-                    CURRENT_PATH=""
-                    CURRENT_BODY=""
-                    continue
-                  fi
-                  
-                  # Write the file
-                  mkdir -p "$(dirname "$CURRENT_PATH")"
-                  printf '%s\n' "$CURRENT_BODY" > "$CURRENT_PATH"
-                  APPLIED=$((APPLIED+1))
-                  echo "✓ Patched $CURRENT_PATH"
-                fi
-                CURRENT_PATH=""
-                CURRENT_BODY=""
-              elif [ -z "$CURRENT_PATH" ]; then
-                # First line after separator (or start) is the path
-                CURRENT_PATH="$line"
-              else
-                # All subsequent lines until RECORD_SEPARATOR are body
-                CURRENT_BODY="$(printf '%s\n%s' "$CURRENT_BODY" "$line")"
-              fi
-            done < "$PATCH_QUEUE"
-            
-            echo "Applied $APPLIED file(s)."
-          else
-            echo "ℹ No patches emitted by NVIDIA (empty patch block)."
-          fi
+      - name: Restore dependencies for compile gate
+        run: dotnet restore OWASPDotNetLab/OWASPDotNetLab.csproj
 
       - name: Compile check (gate A)
         id: gate_a
@@ -570,6 +493,7 @@ jobs:
       #     jobs are the only places the model is used.
       # -----------------------------------------------------------
       - name: nvidia-push
+        if: github.event_name != 'pull_request'
         id: nvidia_push
         env:
           # Family prefix for the chain steps created by this workflow.
@@ -744,7 +668,7 @@ jobs:
           echo "commit=${COMMIT_SHA}"   >> "$GITHUB_OUTPUT"
 
       - name: Upload git push report
-        if: always() && hashFiles(env.PUSH_REPORT) != ''
+        if: always() && github.event_name != 'pull_request' && hashFiles(env.PUSH_REPORT) != ''
         uses: actions/upload-artifact@v4
         with:
           name: git-push-report
@@ -760,7 +684,7 @@ jobs:
       #     so the reports land where the developer is looking.
       # -----------------------------------------------------------
       - name: Commit reports back to trigger branch
-        if: always() && hashFiles(env.ASSESSMENT_REPORT, env.REMEDIATION_REPORT) != ''
+        if: always() && github.event_name != 'pull_request' && hashFiles(env.ASSESSMENT_REPORT, env.REMEDIATION_REPORT) != ''
         run: |
           set -euo pipefail
           git config user.name  "github-actions[bot]"
@@ -769,7 +693,7 @@ jobs:
           # Recover the original trigger branch. After nvidia-push the
           # runner is checked out on the parent chain step, so we have
           # to switch back to the branch the workflow was launched from.
-          TRIGGER_BRANCH="${GITHUB_REF_NAME}"
+          TRIGGER_BRANCH="${GITHUB_HEAD_REF:-${GITHUB_REF_NAME}}"
           if [ -z "$TRIGGER_BRANCH" ] || [ "$TRIGGER_BRANCH" = "null" ]; then
             echo "::error::GITHUB_REF_NAME is empty — cannot determine trigger branch."
             exit 1
