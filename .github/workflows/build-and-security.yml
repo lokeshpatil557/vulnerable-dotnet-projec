@@ -79,7 +79,7 @@ jobs:
       # (the dir is gitignored, the two reports are tracked).
       REPORTS_DIR: .github/reports
       ASSESSMENT_REPORT: .github/reports/SECURITY_ASSESSMENT_REPORT.md
-      REMEDIATION_REPORT: .github/reports/DETAILED_REMEDIATION_REPORT.md
+      REMEDIATION_REPORT: .github/reports/SECURE_REMEDIATION_REPORT.md
       PUSH_REPORT: .github/reports/GIT_PUSH_REPORT.md
 
     steps:
