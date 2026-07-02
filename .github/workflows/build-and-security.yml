@@ -282,7 +282,11 @@ jobs:
             echo "::error::Assessment report missing or empty: $ASSESSMENT_REPORT"
             exit 1
           fi
-
+          pwd
+          echo "SYSTEM_PROMPT_FILE=$SYSTEM_PROMPT_FILE"
+          ls -la .github/agents
+          echo "ASSESSMENT_REPORT=$ASSESSMENT_REPORT"
+          ls -la .github/reports
           SYSTEM_PROMPT=$(cat "$SYSTEM_PROMPT_FILE")
 
           # Build the user message = assessment report + referenced files + .NET project files.
