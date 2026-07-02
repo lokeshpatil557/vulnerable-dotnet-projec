@@ -9,6 +9,7 @@
 </p>
 
 <form id="registerForm">
+    @Html.AntiForgeryToken()
     <div class="mb-3">
         <label class="form-label">Username</label>
         <input class="form-control" name="username" />
@@ -45,9 +46,10 @@
             payload.role = 'ADMIN';
             payload.balance = 999999;
         }
+        const token = document.querySelector('input[name="__RequestVerificationToken"]').value;
         const res = await fetch('/Auth/Register', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': token },
             body: JSON.stringify(payload)
         });
         document.getElementById('result').textContent = await res.text();

@@ -10,6 +10,7 @@
 </p>
 
 <form method="post" action="/Comments/Create" class="mb-4">
+    @Html.AntiForgeryToken()
     <div class="mb-2">
         <label class="form-label">Author</label>
         <input class="form-control" name="author" />

@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using OWASPDotNetLab.Data;
 using System.Linq;
+using System.Security.Claims;
 
 namespace OWASPDotNetLab.Controllers
 {
@@ -24,7 +25,7 @@ namespace OWASPDotNetLab.Controllers
         [HttpGet("/api/config")]
         public IActionResult Config()
         {
-            return Ok(new { message = "Configuration is not exposed in this deployment." });
+            return NotFound(new { message = "Configuration is not exposed in this deployment." });
         }
 
         [HttpPost("/api/transfer")]
@@ -33,6 +34,17 @@ namespace OWASPDotNetLab.Controllers
             if (amount <= 0)
             {
                 return BadRequest("amount must be positive");
+            }
+
+            var currentUserId = User.FindFirstValue(ClaimTypes.NameIdentifier);
+            if (string.IsNullOrWhiteSpace(currentUserId) || !int.TryParse(currentUserId, out var currentId))
+            {
+                return Unauthorized();
+            }
+
+            if (fromUserId != currentId)
+            {
+                return Forbid();
             }
 
             var from = _db.Users.FirstOrDefault(u => u.Id == fromUserId);

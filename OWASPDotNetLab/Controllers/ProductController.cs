@@ -30,8 +30,8 @@ namespace OWASPDotNetLab.Controllers
         [HttpGet("/api/greet")]
         public IActionResult Greet(string name)
         {
-            var safeName = HtmlEncoder.Default.Encode(name ?? string.Empty);
-            return Content($"<h1>Hello {safeName}</h1>", "text/html");
+            var safeName = (name ?? string.Empty).Trim();
+            return Content($"Hello {safeName}", "text/plain; charset=utf-8");
         }
     }
 }

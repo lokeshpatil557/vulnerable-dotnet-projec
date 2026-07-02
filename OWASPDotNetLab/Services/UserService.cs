@@ -19,6 +19,11 @@ namespace OWASPDotNetLab.Services
 
         public User Authenticate(string username, string password)
         {
+            if (string.IsNullOrWhiteSpace(username) || !IsPasswordAcceptable(password))
+            {
+                return null;
+            }
+
             var user = _db.Users.FirstOrDefault(u => u.Username == username);
             if (user == null || string.IsNullOrWhiteSpace(password))
             {
@@ -42,6 +47,10 @@ namespace OWASPDotNetLab.Services
         public User Create(User user)
         {
             if (user == null) throw new ArgumentNullException(nameof(user));
+            if (!IsPasswordAcceptable(user.Password))
+            {
+                return null;
+            }
 
             user.Password = _passwordHasher.HashPassword(user, user.Password ?? string.Empty);
             user.Role = string.IsNullOrWhiteSpace(user.Role) ? "USER" : user.Role;
@@ -49,6 +58,11 @@ namespace OWASPDotNetLab.Services
             _db.Users.Add(user);
             _db.SaveChanges();
             return user;
+        }
+
+        private static bool IsPasswordAcceptable(string password)
+        {
+            return !string.IsNullOrWhiteSpace(password) && password.Length >= 8;
         }
     }
 }

@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
@@ -34,6 +35,7 @@ namespace OWASPDotNetLab.Controllers
         }
 
         [HttpPost("/upload")]
+        [Authorize]
         [ValidateAntiForgeryToken]
         public IActionResult Upload([FromForm] IFormFile file)
         {
@@ -80,6 +82,7 @@ namespace OWASPDotNetLab.Controllers
         }
 
         [HttpGet("/uploads/{fileName}")]
+        [Authorize]
         public IActionResult Download(string fileName)
         {
             if (string.IsNullOrWhiteSpace(fileName))

@@ -48,6 +48,13 @@ namespace OWASPDotNetLab.Controllers
                 return StatusCode(StatusCodes.Status429TooManyRequests, "Too many login attempts. Try again later.");
             }
 
+            if (string.IsNullOrWhiteSpace(password) || password.Length < 8)
+            {
+                _logger.LogWarning("Rejected weak password attempt for username {Username} from IP {RemoteIp}", username, remoteIp);
+                ModelState.AddModelError("", "Invalid credentials");
+                return View();
+            }
+
             var user = _users.Authenticate(username, password);
             if (user == null)
             {
@@ -74,7 +81,8 @@ namespace OWASPDotNetLab.Controllers
             return RedirectToAction("Index", "Dashboard");
         }
 
-        [HttpGet]
+        [HttpPost]
+        [ValidateAntiForgeryToken]
         public async Task<IActionResult> Logout()
         {
             await HttpContext.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
@@ -88,14 +96,25 @@ namespace OWASPDotNetLab.Controllers
         }
 
         [HttpPost]
+        [ValidateAntiForgeryToken]
         public IActionResult Register([FromBody] UserRegistrationRequest request)
         {
             if (!ModelState.IsValid)
                 return BadRequest(ModelState);
 
-            if (string.IsNullOrWhiteSpace(request?.Username) || string.IsNullOrWhiteSpace(request?.Password))
+            if (request == null)
+            {
+                return BadRequest("Request body is required");
+            }
+
+            if (string.IsNullOrWhiteSpace(request.Username) || string.IsNullOrWhiteSpace(request.Password))
             {
                 return BadRequest("Username and password are required");
+            }
+
+            if (request.Password.Length < 8)
+            {
+                return BadRequest("Password must be at least 8 characters long");
             }
 
             var created = _users.Create(new User
@@ -105,6 +124,11 @@ namespace OWASPDotNetLab.Controllers
                 Email = request.Email,
                 Role = "USER"
             });
+
+            if (created == null)
+            {
+                return BadRequest("User could not be created");
+            }
 
             return Ok(new { id = created.Id, role = created.Role, balance = created.Balance });
         }

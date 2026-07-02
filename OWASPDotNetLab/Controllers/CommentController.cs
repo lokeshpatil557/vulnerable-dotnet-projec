@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Mvc;
 using OWASPDotNetLab.Data;
 using OWASPDotNetLab.Models;
 using System.Linq;
+using System.Text.RegularExpressions;
 
 namespace OWASPDotNetLab.Controllers
 {
@@ -36,12 +37,22 @@ namespace OWASPDotNetLab.Controllers
         {
             var c = new Comment
             {
-                Author = author,
-                Body   = body
+                Author = SanitizeText(author),
+                Body = SanitizeText(body)
             };
             _db.Comments.Add(c);
             _db.SaveChanges();
             return RedirectToAction("Index");
+        }
+
+        private static string SanitizeText(string value)
+        {
+            if (string.IsNullOrWhiteSpace(value))
+            {
+                return string.Empty;
+            }
+
+            return Regex.Replace(value, "<[^>]*>", string.Empty);
         }
     }
 }

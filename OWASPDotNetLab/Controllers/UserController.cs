@@ -3,6 +3,7 @@ using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 // Ye ASP.NET MVC ka namespace hai.
 using Microsoft.AspNetCore.Mvc;
+using OWASPDotNetLab.Models;
 using OWASPDotNetLab.Services;
 
 namespace OWASPDotNetLab.Controllers
@@ -17,6 +18,7 @@ namespace OWASPDotNetLab.Controllers
             _users = users;
         }
 
+        [Authorize(Roles = "ADMIN")]
         public IActionResult Index()
         {
             var all = _users.GetAll();
@@ -39,7 +41,7 @@ namespace OWASPDotNetLab.Controllers
 
             var user = _users.GetById(id);
             if (user == null) return NotFound();
-            return Ok(user);
+            return Ok(CreateSafeUserResponse(user));
         }
 
         [HttpGet("/api/user/{id}")]
@@ -48,7 +50,19 @@ namespace OWASPDotNetLab.Controllers
         {
             var user = _users.GetById(id);
             if (user == null) return NotFound();
-            return Ok(user);
+            return Ok(CreateSafeUserResponse(user));
+        }
+
+        private static object CreateSafeUserResponse(User user)
+        {
+            return new
+            {
+                user.Id,
+                user.Username,
+                user.Email,
+                user.Role,
+                user.Balance
+            };
         }
     }
 }
