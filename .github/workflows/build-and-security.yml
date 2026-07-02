@@ -48,7 +48,7 @@ jobs:
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: |
-            10.0.x
+            8.0.x
 
       - name: Restore dependencies
         run: dotnet restore OWASPDotNetLab/OWASPDotNetLab.csproj
@@ -100,7 +100,7 @@ jobs:
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: |
-            10.0.x
+            8.0.x
 
       - name: Ensure reports dir exists
         run: mkdir -p "$REPORTS_DIR"
@@ -179,7 +179,8 @@ jobs:
           } > "$USER_PAYLOAD"
 
           SYSTEM_PROMPT=$(cat "$SYSTEM_PROMPT_FILE")
-
+          
+          echo "Loaded prompt successfully"
           echo "=== NVIDIA SCAN: Preparing request ==="
           echo "Payload size: $(wc -c < "$USER_PAYLOAD") bytes"
           echo "System prompt file: $SYSTEM_PROMPT_FILE"
@@ -193,11 +194,15 @@ jobs:
             --arg user   "$(cat "$USER_PAYLOAD")" \
             --argjson temp  "$NVIDIA_TEMPERATURE" \
             --argjson mtok "$NVIDIA_MAX_TOKENS" \
-            '{model: $model, temperature: $temp, max_tokens: $mtok,
+            '{
+              model: $model,
+              temperature: $temp,
+              max_tokens: $mtok,
               messages: [
                 {role: "system", content: $sys},
-                {role: "user",   content: $user}
-              ]}')
+                {role: "user", content: $user}
+              ]
+            }')
 
           echo "Request body size: $(echo "$REQUEST_BODY" | wc -c) bytes"
 
@@ -332,11 +337,15 @@ jobs:
             --arg user   "$(cat "$USER_PAYLOAD")" \
             --argjson temp  "$NVIDIA_TEMPERATURE" \
             --argjson mtok "$NVIDIA_MAX_TOKENS" \
-            '{model: $model, temperature: $temp, max_tokens: $mtok,
+            '{
+              model: $model,
+              temperature: $temp,
+              max_tokens: $mtok,
               messages: [
                 {role: "system", content: $sys},
-                {role: "user",   content: $user}
-              ]}')
+                {role: "user", content: $user}
+              ]
+            }')
 
           echo "Request body size: $(echo "$REQUEST_BODY" | wc -c) bytes"
           echo "=== NVIDIA REMEDIATE: Calling API ==="
