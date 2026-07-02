@@ -1,5 +1,8 @@
-public List<Product> GetAll()
+var query = (q ?? string.Empty).Trim();
+if (string.IsNullOrWhiteSpace(query) || query.Length > 50)
 {
-    var query = _db.Products.FromSqlRaw("SELECT * FROM Products WHERE Name = {0}", name);
-    return query.ToList();
+    return new List<Product>();
 }
+return _db.Products
+    .Where(p => p.Name != null && p.Name.Contains(query))
+    .ToList();
