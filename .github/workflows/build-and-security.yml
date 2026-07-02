@@ -140,7 +140,7 @@ jobs:
           SYSTEM_PROMPT_FILE: .github/agents/vulnerability-scanner.md
         run: |
           set -euo pipefail
-          if [ -z "${NVIDIAAPIKEY:-}" ]; then
+          if [ -z "${NVIDIA_API_KEY:-}" ]; then
           echo "::error::NVIDIAAPIKEY repository secret is not set."
           exit 1
           fi
@@ -204,7 +204,7 @@ jobs:
           RESPONSE_FILE=$(mktemp)
           echo "=== NVIDIA SCAN: Calling API ==="
           HTTP_CODE=$(curl -sS -o "$RESPONSE_FILE" -w "%{http_code}" \
-            -H "Authorization: Bearer $NVIDIAAPIKEY" \
+            -H "Authorization: Bearer $NVIDIA_API_KEY" \
             -H "Content-Type: application/json" \
             --max-time 600 \
             -X POST "$NVIDIA_BASE_URL" \
@@ -274,7 +274,7 @@ jobs:
           SYSTEM_PROMPT_FILE: .github/agents/vulnerability-remediator.md
         run: |
           set -euo pipefail
-          if [ -z "${NVIDIAAPIKEY:-}" ]; then
+          if [ -z "${NVIDIA_API_KEY:-}" ]; then
           echo "::error::NVIDIAAPIKEY repository secret is not set."
           exit 1
           fi
@@ -339,7 +339,7 @@ jobs:
 
           RESPONSE_FILE=$(mktemp)
           HTTP_CODE=$(curl -sS -o "$RESPONSE_FILE" -w "%{http_code}" \
-            -H "Authorization: Bearer $NVIDIAAPIKEY" \
+            -H "Authorization: Bearer $NVIDIA_API_KEY" \
             -H "Content-Type: application/json" \
             --max-time 600 \
             -X POST "$NVIDIA_BASE_URL" \
