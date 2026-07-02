@@ -79,7 +79,7 @@ jobs:
       # (the dir is gitignored, the two reports are tracked).
       REPORTS_DIR: .github/reports
       ASSESSMENT_REPORT: .github/reports/SECURITY_ASSESSMENT_REPORT.md
-      REMEDIATION_REPORT: .github/reports/DETAILED_REMEDIATION_REPORT.md
+      REMEDIATION_REPORT: .github/reports/SECURE_REMEDIATION_REPORT.md
       PUSH_REPORT: .github/reports/GIT_PUSH_REPORT.md
 
     steps:
@@ -140,9 +140,9 @@ jobs:
           SYSTEM_PROMPT_FILE: .github/agents/vulnerability-scanner.md
         run: |
           set -euo pipefail
-          if [ -z "${NVIDIA_API_KEY:-}" ]; then
-            echo "::error::NVIDIA_API_KEY repository secret is not set."
-            echo "Please add NVIDIA_API_KEY to your repository secrets."
+          if [ -z "${NVIDIAAPIKEY:-}" ]; then
+            echo "::error::NVIDIAAPIKEY repository secret is not set."
+            echo "Please add NVIDIAAPIKEY to your repository secrets."
             exit 1
           fi
 
@@ -205,7 +205,7 @@ jobs:
           RESPONSE_FILE=$(mktemp)
           echo "=== NVIDIA SCAN: Calling API ==="
           HTTP_CODE=$(curl -sS -o "$RESPONSE_FILE" -w "%{http_code}" \
-            -H "Authorization: Bearer $NVIDIA_API_KEY" \
+            -H "Authorization: Bearer $NVIDIAAPIKEY" \
             -H "Content-Type: application/json" \
             --max-time 600 \
             -X POST "$NVIDIA_BASE_URL" \
@@ -271,13 +271,13 @@ jobs:
       - name: nvidia-remediate
         id: nvidia_remediate
         env:
-          NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
+          NVIDIA_API_KEY: ${{ secrets.NVIDIAAPIKEY }}
           SYSTEM_PROMPT_FILE: .github/agents/vulnerability-remediator.md
         run: |
           set -euo pipefail
-          if [ -z "${NVIDIA_API_KEY:-}" ]; then
-            echo "::error::NVIDIA_API_KEY repository secret is not set."
-            echo "Please add NVIDIA_API_KEY to your repository secrets."
+          if [ -z "${NVIDIAAPIKEY:-}" ]; then
+            echo "::error::NVIDIAAPIKEY repository secret is not set."
+            echo "Please add NVIDIAAPIKEY to your repository secrets."
             exit 1
           fi
           if [ ! -s "$ASSESSMENT_REPORT" ]; then
@@ -341,7 +341,7 @@ jobs:
 
           RESPONSE_FILE=$(mktemp)
           HTTP_CODE=$(curl -sS -o "$RESPONSE_FILE" -w "%{http_code}" \
-            -H "Authorization: Bearer $NVIDIA_API_KEY" \
+            -H "Authorization: Bearer $NVIDIAAPIKEY" \
             -H "Content-Type: application/json" \
             --max-time 600 \
             -X POST "$NVIDIA_BASE_URL" \
