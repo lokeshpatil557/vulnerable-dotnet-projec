@@ -144,14 +144,13 @@ jobs:
 
           if [ -z "${NVIDIA_API_KEY:-}" ]; then
             echo "::warning::NVIDIA_API_KEY repository secret is not set. Writing a placeholder assessment report and continuing."
-            cat > "$ASSESSMENT_REPORT" <<'EOF'
-            # Security Assessment Report
-            ## Summary
-            - Status: skipped
-            - Reason: the NVIDIA API key was not configured for this workflow run.
-            - Build validation: the .NET build is still verified separately by the workflow.
-            *End of report.*
-            EOF
+            printf '%s\n' \
+              '# Security Assessment Report' \
+              '## Summary' \
+              '- Status: skipped' \
+              '- Reason: the NVIDIA API key was not configured for this workflow run.' \
+              '- Build validation: the .NET build is still verified separately by the workflow.' \
+              '*End of report.*' > "$ASSESSMENT_REPORT"
             exit 0
           fi
 
@@ -223,28 +222,26 @@ jobs:
 
           if [ "$CURL_RC" -ne 0 ] || [ "$HTTP_CODE" != "200" ]; then
             echo "::warning::NVIDIA scan request failed (curl rc=$CURL_RC, http=$HTTP_CODE). Writing a fallback assessment report."
-            cat > "$ASSESSMENT_REPORT" <<'EOF'
-            # Security Assessment Report
-            ## Summary
-            - Status: skipped
-            - Reason: the NVIDIA API did not return a successful response during the GitHub Actions run.
-            - Build validation: the .NET build is still verified separately by the workflow.
-            *End of report.*
-            EOF
+            printf '%s\n' \
+              '# Security Assessment Report' \
+              '## Summary' \
+              '- Status: skipped' \
+              '- Reason: the NVIDIA API did not return a successful response during the GitHub Actions run.' \
+              '- Build validation: the .NET build is still verified separately by the workflow.' \
+              '*End of report.*' > "$ASSESSMENT_REPORT"
             exit 0
           fi
 
           ASSISTANT=$(jq -r '.choices[0].message.content // ""' "$RESPONSE_FILE")
           if [ -z "$ASSISTANT" ]; then
             echo "::warning::NVIDIA scan returned empty assistant content. Writing a fallback assessment report."
-            cat > "$ASSESSMENT_REPORT" <<'EOF'
-            # Security Assessment Report
-            ## Summary
-            - Status: skipped
-            - Reason: the NVIDIA API returned an empty response during the GitHub Actions run.
-            - Build validation: the .NET build is still verified separately by the workflow.
-            *End of report.*
-            EOF
+            printf '%s\n' \
+              '# Security Assessment Report' \
+              '## Summary' \
+              '- Status: skipped' \
+              '- Reason: the NVIDIA API returned an empty response during the GitHub Actions run.' \
+              '- Build validation: the .NET build is still verified separately by the workflow.' \
+              '*End of report.*' > "$ASSESSMENT_REPORT"
             exit 0
           fi
 
@@ -287,27 +284,25 @@ jobs:
 
           if [ -z "${NVIDIA_API_KEY:-}" ]; then
             echo "::warning::NVIDIA_API_KEY repository secret is not set. Writing a placeholder remediation report and continuing."
-            cat > "$REMEDIATION_REPORT" <<'EOF'
-            # Remediation Report
-            ## Summary
-            - Status: skipped
-            - Reason: the NVIDIA API key was not configured for this workflow run.
-            - Build validation: the .NET build is still verified separately by the workflow.
-            *End of report.*
-            EOF
+            printf '%s\n' \
+              '# Remediation Report' \
+              '## Summary' \
+              '- Status: skipped' \
+              '- Reason: the NVIDIA API key was not configured for this workflow run.' \
+              '- Build validation: the .NET build is still verified separately by the workflow.' \
+              '*End of report.*' > "$REMEDIATION_REPORT"
             exit 0
           fi
 
           if [ ! -s "$ASSESSMENT_REPORT" ]; then
             echo "::warning::Assessment report missing or empty: $ASSESSMENT_REPORT. Writing a placeholder remediation report."
-            cat > "$REMEDIATION_REPORT" <<'EOF'
-            # Remediation Report
-            ## Summary
-            - Status: skipped
-            - Reason: the security assessment report was not produced successfully.
-            - Build validation: the .NET build is still verified separately by the workflow.
-            *End of report.*
-            EOF
+            printf '%s\n' \
+              '# Remediation Report' \
+              '## Summary' \
+              '- Status: skipped' \
+              '- Reason: the security assessment report was not produced successfully.' \
+              '- Build validation: the .NET build is still verified separately by the workflow.' \
+              '*End of report.*' > "$REMEDIATION_REPORT"
             exit 0
           fi
 
@@ -369,28 +364,26 @@ jobs:
 
           if [ "$CURL_RC" -ne 0 ] || [ "$HTTP_CODE" != "200" ]; then
             echo "::warning::NVIDIA remediation request failed (curl rc=$CURL_RC, http=$HTTP_CODE). Writing a fallback remediation report."
-            cat > "$REMEDIATION_REPORT" <<'EOF'
-            # Remediation Report
-            ## Summary
-            - Status: skipped
-            - Reason: the NVIDIA API did not return a successful response during the GitHub Actions run.
-            - Build validation: the .NET build is still verified separately by the workflow.
-            *End of report.*
-            EOF
+            printf '%s\n' \
+              '# Remediation Report' \
+              '## Summary' \
+              '- Status: skipped' \
+              '- Reason: the NVIDIA API did not return a successful response during the GitHub Actions run.' \
+              '- Build validation: the .NET build is still verified separately by the workflow.' \
+              '*End of report.*' > "$REMEDIATION_REPORT"
             exit 0
           fi
 
           ASSISTANT=$(jq -r '.choices[0].message.content // ""' "$RESPONSE_FILE")
           if [ -z "$ASSISTANT" ]; then
             echo "::warning::NVIDIA remediation returned empty assistant content. Writing a fallback remediation report."
-            cat > "$REMEDIATION_REPORT" <<'EOF'
-            # Remediation Report
-            ## Summary
-            - Status: skipped
-            - Reason: the NVIDIA API returned an empty response during the GitHub Actions run.
-            - Build validation: the .NET build is still verified separately by the workflow.
-            *End of report.*
-            EOF
+            printf '%s\n' \
+              '# Remediation Report' \
+              '## Summary' \
+              '- Status: skipped' \
+              '- Reason: the NVIDIA API returned an empty response during the GitHub Actions run.' \
+              '- Build validation: the .NET build is still verified separately by the workflow.' \
+              '*End of report.*' > "$REMEDIATION_REPORT"
             exit 0
           fi
 
