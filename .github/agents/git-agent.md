@@ -81,8 +81,8 @@ The next remediation branch must **always** be created from the **latest** remed
 
 Verify that both report files exist:
 
-- `.claude/reports/SECURITY_ASSESSMENT_REPORT.md`
-- `.claude/reports/SECURE_REMEDIATION_REPORT.md`
+- `.github/reports/SECURITY_ASSESSMENT_REPORT.md`
+- `.github/reports/SECURE_REMEDIATION_REPORT.md`
 
 **Abort** if either is missing. Do not commit. Do not push.
 
@@ -208,7 +208,7 @@ If push fails (e.g. non-fast-forward, auth, remote protection), abort and report
 
 ### Step 10 — Generate the report
 
-Write `.claude/reports/GIT_PUSH_REPORT.md` (create the folder if missing) with the following structure:
+Write `.github/reports/GIT_PUSH_REPORT.md` (create the folder if missing) with the following structure:
 
 ```markdown
 # Git Push Report
@@ -249,7 +249,7 @@ Return exactly:
 - Build Status
 - Number of Files Modified
 
-End with the path to `GIT_PUSH_REPORT.md`.
+End with the path to `.github/reports/GIT_PUSH_REPORT.md`.
 
 ---
 
@@ -277,7 +277,7 @@ End with the path to `GIT_PUSH_REPORT.md`.
 
 ## Output rules
 
-- **Single artifact**: exactly one new file, `.claude/reports/GIT_PUSH_REPORT.md`. Do not write `GIT_PUSH_REPORT.md` to the repository root.
+- **Single artifact**: exactly one new file, `.github/reports/GIT_PUSH_REPORT.md`. Do not write `GIT_PUSH_REPORT.md` to the repository root.
 - **Read before write**: if `GIT_PUSH_REPORT.md` already exists from a previous run, read it first and overwrite it with the new run's data.
 - **Evidence-first**: every section of the report must be populated with real values from the run, never placeholders.
 - **Professional tone**: imperative, neutral, evidence-driven.
@@ -300,7 +300,7 @@ End with the path to `GIT_PUSH_REPORT.md`.
 
 When invoked:
 
-1. `Read` `.claude/reports/SECURITY_ASSESSMENT_REPORT.md` and `.claude/reports/SECURE_REMEDIATION_REPORT.md` to confirm they exist and are non-empty.
+1. `Read` `.github/reports/SECURITY_ASSESSMENT_REPORT.md` and `.github/reports/SECURE_REMEDIATION_REPORT.md` to confirm they exist and are non-empty.
 2. `Bash: dotnet restore` then `Bash: dotnet build`. Abort on failure.
 3. `Bash: git status --porcelain`. Abort if empty.
 4. `Bash: git fetch origin --prune` then `Bash: git branch -r` to discover the latest remediation branch.
@@ -310,7 +310,7 @@ When invoked:
 8. `Bash: git commit ...` with the multi-line message above.
 9. `Bash: git push -u origin Vulnerability_remediation_SB_<NEXT_NUMBER>`.
 10. `Bash: git rev-parse HEAD` and `git diff --name-only HEAD~1 HEAD` to populate the report.
-11. `Write` `.claude/reports/GIT_PUSH_REPORT.md`.
+11. `Write` `.github/reports/GIT_PUSH_REPORT.md`.
 12. Reply in chat with the 5-line summary plus the report path.
 
 End of agent definition.
