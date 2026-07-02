@@ -141,9 +141,8 @@ jobs:
         run: |
           set -euo pipefail
           if [ -z "${NVIDIAAPIKEY:-}" ]; then
-            echo "::error::NVIDIAAPIKEY repository secret is not set."
-            echo "Please add NVIDIAAPIKEY to your repository secrets."
-            exit 1
+          echo "::error::NVIDIAAPIKEY repository secret is not set."
+          exit 1
           fi
 
           # Build the user message: tree of the repo (capped) +
@@ -276,9 +275,8 @@ jobs:
         run: |
           set -euo pipefail
           if [ -z "${NVIDIAAPIKEY:-}" ]; then
-            echo "::error::NVIDIAAPIKEY repository secret is not set."
-            echo "Please add NVIDIAAPIKEY to your repository secrets."
-            exit 1
+          echo "::error::NVIDIAAPIKEY repository secret is not set."
+          exit 1
           fi
           if [ ! -s "$ASSESSMENT_REPORT" ]; then
             echo "::error::Assessment report missing or empty: $ASSESSMENT_REPORT"
