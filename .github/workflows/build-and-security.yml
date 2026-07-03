@@ -593,8 +593,18 @@ jobs:
           git config user.name  "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
+          STASH_CREATED=0
+          if git status --porcelain -- "$ASSESSMENT_REPORT" "$REMEDIATION_REPORT" "$PUSH_REPORT" | grep -q .; then
+            git stash push -u -m "workflow-branch-switch" -- "$ASSESSMENT_REPORT" "$REMEDIATION_REPORT" "$PUSH_REPORT" >/dev/null
+            STASH_CREATED=1
+          fi
+
           git checkout "$PARENT"
           git checkout -b "$NEW_BRANCH"
+
+          if [ "$STASH_CREATED" -eq 1 ]; then
+            git stash pop >/dev/null 2>&1 || true
+          fi
 
           # Re-stage on the new branch (working tree carries over, but be safe).
           git add -A
@@ -714,8 +724,18 @@ jobs:
               ;;
           esac
 
+          STASH_CREATED=0
+          if git status --porcelain -- "$ASSESSMENT_REPORT" "$REMEDIATION_REPORT" "$PUSH_REPORT" | grep -q .; then
+            git stash push -u -m "workflow-trigger-branch-switch" -- "$ASSESSMENT_REPORT" "$REMEDIATION_REPORT" "$PUSH_REPORT" >/dev/null
+            STASH_CREATED=1
+          fi
+
           git fetch origin "$TRIGGER_BRANCH" 2>/dev/null || true
           git checkout "$TRIGGER_BRANCH"
+
+          if [ "$STASH_CREATED" -eq 1 ]; then
+            git stash pop >/dev/null 2>&1 || true
+          fi
 
           git add -f "$ASSESSMENT_REPORT" "$REMEDIATION_REPORT"
           if git diff --cached --quiet; then
