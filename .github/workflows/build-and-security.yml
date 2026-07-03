@@ -618,22 +618,32 @@ jobs:
             exit 1
           fi
 
-          # Commit (use a temp file for the message to preserve newlines exactly).
-          MSG_FILE=$(mktemp)
-          printf '%s' "$COMMIT_MSG" > "$MSG_FILE"
-          git commit -F "$MSG_FILE"
-
-          PUSH_OUT=$(git push -u origin "$NEW_BRANCH" 2>&1)
-          PUSH_RC=$?
-          if [ "$PUSH_RC" -ne 0 ]; then
-            echo "::error::git push failed (rc=$PUSH_RC):"
-            echo "$PUSH_OUT"
+          # If the branch is already clean after the build, skip the commit/push
+          # and record the current state as a no-op chain step.
+          if git diff --cached --quiet && git diff --quiet; then
+            echo "No changes to commit on $NEW_BRANCH; skipping push."
+            COMMIT_SHA=$(git rev-parse HEAD)
+            REMOTE_URL=$(git remote get-url origin)
             git checkout "$PARENT"
-            git branch -D "$NEW_BRANCH"
-            exit 1
+          else
+            # Commit (use a temp file for the message to preserve newlines exactly).
+            MSG_FILE=$(mktemp)
+            printf '%s' "$COMMIT_MSG" > "$MSG_FILE"
+            git commit -F "$MSG_FILE"
+
+            PUSH_OUT=$(git push -u origin "$NEW_BRANCH" 2>&1)
+            PUSH_RC=$?
+            if [ "$PUSH_RC" -ne 0 ]; then
+              echo "::error::git push failed (rc=$PUSH_RC):"
+              echo "$PUSH_OUT"
+              git checkout "$PARENT"
+              git branch -D "$NEW_BRANCH"
+              exit 1
+            fi
+
+            COMMIT_SHA=$(git rev-parse HEAD)
           fi
 
-          COMMIT_SHA=$(git rev-parse HEAD)
           REMOTE_URL=$(git remote get-url origin)
 
           # Switch back to the parent so the runner is in a clean state.
