@@ -15,7 +15,7 @@ namespace OWASPDotNetLab.Controllers
         {
             _db = db;
         }
-
+// starting from here
         public IActionResult Index()
         {
             var users = _db.Users.ToList();
