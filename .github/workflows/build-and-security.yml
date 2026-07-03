@@ -593,8 +593,19 @@ jobs:
           git config user.name  "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
+          # Preserve local modifications while switching to the parent branch.
+          STASHED=0
+          if [ -n "$(git status --porcelain --untracked-files=all)" ]; then
+            git stash push --include-untracked -m "nvidia-push worktree" >/dev/null
+            STASHED=1
+          fi
+
           git checkout "$PARENT"
           git checkout -b "$NEW_BRANCH"
+
+          if [ "$STASHED" = "1" ]; then
+            git stash pop --index || true
+          fi
 
           # Re-stage on the new branch (working tree carries over, but be safe).
           git add -A
