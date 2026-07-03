@@ -1,20 +1,20 @@
 {
   "format": 1,
   "restore": {
-    "D:\\vulnerable-dotnet-projec\\OWASPDotNetLab\\OWASPDotNetLab.csproj": {}
+    "/home/runner/work/vulnerable-dotnet-projec/vulnerable-dotnet-projec/OWASPDotNetLab/OWASPDotNetLab.csproj": {}
   },
   "projects": {
-    "D:\\vulnerable-dotnet-projec\\OWASPDotNetLab\\OWASPDotNetLab.csproj": {
+    "/home/runner/work/vulnerable-dotnet-projec/vulnerable-dotnet-projec/OWASPDotNetLab/OWASPDotNetLab.csproj": {
       "version": "1.0.0",
       "restore": {
-        "projectUniqueName": "D:\\vulnerable-dotnet-projec\\OWASPDotNetLab\\OWASPDotNetLab.csproj",
+        "projectUniqueName": "/home/runner/work/vulnerable-dotnet-projec/vulnerable-dotnet-projec/OWASPDotNetLab/OWASPDotNetLab.csproj",
         "projectName": "OWASPDotNetLab",
-        "projectPath": "D:\\vulnerable-dotnet-projec\\OWASPDotNetLab\\OWASPDotNetLab.csproj",
-        "packagesPath": "C:\\Users\\my pc\\.nuget\\packages\\",
-        "outputPath": "D:\\vulnerable-dotnet-projec\\OWASPDotNetLab\\obj\\",
+        "projectPath": "/home/runner/work/vulnerable-dotnet-projec/vulnerable-dotnet-projec/OWASPDotNetLab/OWASPDotNetLab.csproj",
+        "packagesPath": "/home/runner/.nuget/packages/",
+        "outputPath": "/home/runner/work/vulnerable-dotnet-projec/vulnerable-dotnet-projec/OWASPDotNetLab/obj/",
         "projectStyle": "PackageReference",
         "configFilePaths": [
-          "C:\\Users\\my pc\\AppData\\Roaming\\NuGet\\NuGet.Config"
+          "/home/runner/.nuget/NuGet/NuGet.Config"
         ],
         "originalTargetFrameworks": [
           "net8.0"
@@ -24,6 +24,7 @@
         },
         "frameworks": {
           "net8.0": {
+            "framework": "net8.0",
             "targetAlias": "net8.0",
             "projectReferences": {}
           }
@@ -40,10 +41,12 @@
           "enableAudit": "true",
           "auditLevel": "low",
           "auditMode": "direct"
-        }
+        },
+        "SdkAnalysisLevel": "10.0.300"
       },
       "frameworks": {
         "net8.0": {
+          "framework": "net8.0",
           "targetAlias": "net8.0",
           "dependencies": {
             "Microsoft.Data.SqlClient": {
@@ -88,7 +91,7 @@
               "privateAssets": "all"
             }
           },
-          "runtimeIdentifierGraphPath": "C:\\Program Files\\dotnet\\sdk\\8.0.422/PortableRuntimeIdentifierGraph.json"
+          "runtimeIdentifierGraphPath": "/usr/share/dotnet/sdk/10.0.301/PortableRuntimeIdentifierGraph.json"
         }
       }
     }
