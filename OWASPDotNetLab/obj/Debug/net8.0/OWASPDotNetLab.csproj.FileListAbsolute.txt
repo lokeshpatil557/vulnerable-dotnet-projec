@@ -271,3 +271,4 @@ D:\vulnerable-dotnet-projec\OWASPDotNetLab\obj\Debug\net8.0\refint\OWASPDotNetLa
 D:\vulnerable-dotnet-projec\OWASPDotNetLab\obj\Debug\net8.0\OWASPDotNetLab.pdb
 D:\vulnerable-dotnet-projec\OWASPDotNetLab\obj\Debug\net8.0\OWASPDotNetLab.genruntimeconfig.cache
 D:\vulnerable-dotnet-projec\OWASPDotNetLab\obj\Debug\net8.0\ref\OWASPDotNetLab.dll
+D:\vulnerable-dotnet-projec\OWASPDotNetLab\bin\Debug\net8.0\packages.lock.json

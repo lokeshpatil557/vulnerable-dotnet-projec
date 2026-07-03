@@ -13,7 +13,7 @@ using System.Reflection;
 [assembly: System.Reflection.AssemblyCompanyAttribute("OWASPDotNetLab")]
 [assembly: System.Reflection.AssemblyConfigurationAttribute("Debug")]
 [assembly: System.Reflection.AssemblyFileVersionAttribute("1.0.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+cb01d9bcc8bacf3db3eae99acf132d19e953f77a")]
+[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+02e24f12200b66f293f2afb21ab92a5f6af6460a")]
 [assembly: System.Reflection.AssemblyProductAttribute("OWASPDotNetLab")]
 [assembly: System.Reflection.AssemblyTitleAttribute("OWASPDotNetLab")]
 [assembly: System.Reflection.AssemblyVersionAttribute("1.0.0.0")]
