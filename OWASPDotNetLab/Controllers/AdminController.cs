@@ -9,7 +9,7 @@ namespace OWASPDotNetLab.Controllers
     public class AdminController : Controller
     {
         private readonly AppDbContext _db;
-
+// comment: Ye constructor dependency injection ke liye hai. AppDbContext ko inject kar raha hai.
         public AdminController(AppDbContext db)
         {
             _db = db;
