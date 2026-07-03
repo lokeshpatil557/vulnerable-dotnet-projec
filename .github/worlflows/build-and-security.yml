@@ -79,7 +79,7 @@ jobs:
       # (the dir is gitignored, the two reports are tracked).
       REPORTS_DIR: .github/reports
       ASSESSMENT_REPORT: .github/reports/SECURITY_ASSESSMENT_REPORT.md
-      REMEDIATION_REPORT: .github/reports/DETAILED_REMEDIATION_REPORT.md
+      REMEDIATION_REPORT: .github/reports/SECURE_REMEDIATION_REPORT.md
       PUSH_REPORT: .github/reports/GIT_PUSH_REPORT.md
 
     steps:
@@ -279,7 +279,7 @@ jobs:
       #     Reads the assessment report, asks NVIDIA for a patch
       #     set + remediation report, applies patches with a small
       #     awk-driven patcher, runs the build (gate A), reverts on
-      #     failure, writes DETAILED_REMEDIATION_REPORT.md.
+      #     failure, writes SECURE_REMEDIATION_REPORT.md.
       # -----------------------------------------------------------
       - name: nvidia-remediate
         id: nvidia_remediate
@@ -574,7 +574,7 @@ jobs:
             "$SUBJECT" \
             "$BULLETS" \
             "Build status: Build verified: dotnet build passed" \
-            "Source: SECURITY_ASSESSMENT_REPORT.md + DETAILED_REMEDIATION_REPORT.md" \
+            "Source: SECURITY_ASSESSMENT_REPORT.md + SECURE_REMEDIATION_REPORT.md" \
             "Parent branch: ${PARENT}" \
             "Manual merge target: ${DEVELOPMENT_BRANCH} (then main, human review required)" \
             "Co-Authored-By: github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>")
@@ -721,6 +721,6 @@ jobs:
           if git diff --cached --quiet; then
             echo "No report changes to commit on $TRIGGER_BRANCH."
           else
-            git commit -m "chore(security): refresh SECURITY_ASSESSMENT_REPORT.md + DETAILED_REMEDIATION_REPORT.md [skip ci]"
+            git commit -m "chore(security): refresh SECURITY_ASSESSMENT_REPORT.md + SECURE_REMEDIATION_REPORT.md [skip ci]"
             git push origin "$TRIGGER_BRANCH"
           fi
