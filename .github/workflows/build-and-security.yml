@@ -742,5 +742,6 @@ jobs:
             echo "No report changes to commit on $TRIGGER_BRANCH."
           else
             git commit -m "chore(security): refresh SECURITY_ASSESSMENT_REPORT.md + SECURE_REMEDIATION_REPORT.md [skip ci]"
+            git pull --ff-only origin "$TRIGGER_BRANCH" 2>/dev/null || true
             git push origin "$TRIGGER_BRANCH"
           fi
