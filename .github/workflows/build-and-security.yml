@@ -594,17 +594,37 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
           # Preserve local modifications while switching to the parent branch.
-          STASHED=0
-          if [ -n "$(git status --porcelain --untracked-files=all)" ]; then
-            git stash push --include-untracked -m "nvidia-push worktree" >/dev/null
-            STASHED=1
+          WORKTREE_PATHS=()
+          while IFS= read -r -d '' entry; do
+            path=${entry:3}
+            if [ "${path#* -> }" != "$path" ]; then
+              path=${path#* -> }
+            fi
+            WORKTREE_PATHS+=("$path")
+          done < <(git status --porcelain -z --untracked-files=all)
+
+          if [ "${#WORKTREE_PATHS[@]}" -ne 0 ]; then
+            TMP_SAVE_DIR=$(mktemp -d)
+            for path in "${WORKTREE_PATHS[@]}"; do
+              mkdir -p "$TMP_SAVE_DIR/$(dirname "$path")"
+              cp -a "$path" "$TMP_SAVE_DIR/$path" 2>/dev/null || true
+            done
+            for path in "${WORKTREE_PATHS[@]}"; do
+              rm -rf -- "$path" 2>/dev/null || true
+            done
           fi
 
           git checkout "$PARENT"
           git checkout -b "$NEW_BRANCH"
 
-          if [ "$STASHED" = "1" ]; then
-            git stash pop --index || true
+          if [ -n "${TMP_SAVE_DIR:-}" ]; then
+            for path in "${WORKTREE_PATHS[@]}"; do
+              if [ -e "$TMP_SAVE_DIR/$path" ] || [ -L "$TMP_SAVE_DIR/$path" ]; then
+                mkdir -p "$(dirname "$path")"
+                cp -a "$TMP_SAVE_DIR/$path" "$path" 2>/dev/null || true
+              fi
+            done
+            rm -rf "$TMP_SAVE_DIR"
           fi
 
           # Re-stage on the new branch (working tree carries over, but be safe).
