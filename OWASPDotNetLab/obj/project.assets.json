@@ -3784,19 +3784,19 @@
     ]
   },
   "packageFolders": {
-    "C:\\Users\\my pc\\.nuget\\packages\\": {}
+    "/home/runner/.nuget/packages/": {}
   },
   "project": {
     "version": "1.0.0",
     "restore": {
-      "projectUniqueName": "D:\\vulnerable-dotnet-projec\\OWASPDotNetLab\\OWASPDotNetLab.csproj",
+      "projectUniqueName": "/home/runner/work/vulnerable-dotnet-projec/vulnerable-dotnet-projec/OWASPDotNetLab/OWASPDotNetLab.csproj",
       "projectName": "OWASPDotNetLab",
-      "projectPath": "D:\\vulnerable-dotnet-projec\\OWASPDotNetLab\\OWASPDotNetLab.csproj",
-      "packagesPath": "C:\\Users\\my pc\\.nuget\\packages\\",
-      "outputPath": "D:\\vulnerable-dotnet-projec\\OWASPDotNetLab\\obj\\",
+      "projectPath": "/home/runner/work/vulnerable-dotnet-projec/vulnerable-dotnet-projec/OWASPDotNetLab/OWASPDotNetLab.csproj",
+      "packagesPath": "/home/runner/.nuget/packages/",
+      "outputPath": "/home/runner/work/vulnerable-dotnet-projec/vulnerable-dotnet-projec/OWASPDotNetLab/obj/",
       "projectStyle": "PackageReference",
       "configFilePaths": [
-        "C:\\Users\\my pc\\AppData\\Roaming\\NuGet\\NuGet.Config"
+        "/home/runner/.nuget/NuGet/NuGet.Config"
       ],
       "originalTargetFrameworks": [
         "net8.0"
@@ -3867,7 +3867,7 @@
             "privateAssets": "all"
           }
         },
-        "runtimeIdentifierGraphPath": "C:\\Program Files\\dotnet\\sdk\\8.0.422/PortableRuntimeIdentifierGraph.json"
+        "runtimeIdentifierGraphPath": "/usr/share/dotnet/sdk/8.0.422/PortableRuntimeIdentifierGraph.json"
       }
     }
   }
