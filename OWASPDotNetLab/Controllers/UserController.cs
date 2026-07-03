@@ -11,7 +11,7 @@ namespace OWASPDotNetLab.Controllers
     public class UserController : Controller
     {
         private readonly UserService _users;
-
+        // Ye constructor dependency injection ke liye hai. UserService ko inject kar raha hai.
         public UserController(UserService users)
         {
             _users = users;
