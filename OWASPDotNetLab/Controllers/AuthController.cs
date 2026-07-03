@@ -88,6 +88,7 @@ namespace OWASPDotNetLab.Controllers
         }
 
         [HttpPost]
+        [ValidateAntiForgeryToken]
         public IActionResult Register([FromBody] UserRegistrationRequest request)
         {
             if (!ModelState.IsValid)
@@ -106,7 +107,7 @@ namespace OWASPDotNetLab.Controllers
                 Role = "USER"
             });
 
-            return Ok(new { id = created.Id, role = created.Role, balance = created.Balance });
+            return Ok(new { id = created.Id });
         }
     }
 

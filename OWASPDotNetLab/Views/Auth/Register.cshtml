@@ -8,7 +8,8 @@
     Vulnerable: mass assignment - role and balance are accepted from the request body.
 </p>
 
-<form id="registerForm">
+<form id="registerForm" method="post" action="/Auth/Register">
+    @Html.AntiForgeryToken()
     <div class="mb-3">
         <label class="form-label">Username</label>
         <input class="form-control" name="username" />
@@ -45,9 +46,14 @@
             payload.role = 'ADMIN';
             payload.balance = 999999;
         }
+        const tokenInput = document.querySelector('input[name="__RequestVerificationToken"]');
+        const token = tokenInput ? tokenInput.value : null;
+        const headers = { 'Content-Type': 'application/json' };
+        if (token) headers['RequestVerificationToken'] = token;
+
         const res = await fetch('/Auth/Register', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers,
             body: JSON.stringify(payload)
         });
         document.getElementById('result').textContent = await res.text();

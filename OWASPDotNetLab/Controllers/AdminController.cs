@@ -28,6 +28,7 @@ namespace OWASPDotNetLab.Controllers
         }
 
         [HttpPost("/api/transfer")]
+        [ValidateAntiForgeryToken]
         public IActionResult Transfer(int fromUserId, int toUserId, decimal amount)
         {
             if (amount <= 0)
