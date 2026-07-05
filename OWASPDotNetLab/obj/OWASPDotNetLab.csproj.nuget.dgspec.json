@@ -1,20 +1,20 @@
 {
   "format": 1,
   "restore": {
-    "C:\\Users\\HP\\OneDrive\\Documents\\GitHub\\vulnerable-dotnet-projec\\OWASPDotNetLab\\OWASPDotNetLab.csproj": {}
+    "/home/runner/work/vulnerable-dotnet-projec/vulnerable-dotnet-projec/OWASPDotNetLab/OWASPDotNetLab.csproj": {}
   },
   "projects": {
-    "C:\\Users\\HP\\OneDrive\\Documents\\GitHub\\vulnerable-dotnet-projec\\OWASPDotNetLab\\OWASPDotNetLab.csproj": {
+    "/home/runner/work/vulnerable-dotnet-projec/vulnerable-dotnet-projec/OWASPDotNetLab/OWASPDotNetLab.csproj": {
       "version": "1.0.0",
       "restore": {
-        "projectUniqueName": "C:\\Users\\HP\\OneDrive\\Documents\\GitHub\\vulnerable-dotnet-projec\\OWASPDotNetLab\\OWASPDotNetLab.csproj",
+        "projectUniqueName": "/home/runner/work/vulnerable-dotnet-projec/vulnerable-dotnet-projec/OWASPDotNetLab/OWASPDotNetLab.csproj",
         "projectName": "OWASPDotNetLab",
-        "projectPath": "C:\\Users\\HP\\OneDrive\\Documents\\GitHub\\vulnerable-dotnet-projec\\OWASPDotNetLab\\OWASPDotNetLab.csproj",
-        "packagesPath": "C:\\Users\\HP\\.nuget\\packages\\",
-        "outputPath": "C:\\Users\\HP\\OneDrive\\Documents\\GitHub\\vulnerable-dotnet-projec\\OWASPDotNetLab\\obj\\",
+        "projectPath": "/home/runner/work/vulnerable-dotnet-projec/vulnerable-dotnet-projec/OWASPDotNetLab/OWASPDotNetLab.csproj",
+        "packagesPath": "/home/runner/.nuget/packages/",
+        "outputPath": "/home/runner/work/vulnerable-dotnet-projec/vulnerable-dotnet-projec/OWASPDotNetLab/obj/",
         "projectStyle": "PackageReference",
         "configFilePaths": [
-          "C:\\Users\\HP\\AppData\\Roaming\\NuGet\\NuGet.Config"
+          "/home/runner/.nuget/NuGet/NuGet.Config"
         ],
         "originalTargetFrameworks": [
           "net10.0"
@@ -84,7 +84,7 @@
               "privateAssets": "all"
             }
           },
-          "runtimeIdentifierGraphPath": "C:\\Program Files\\dotnet\\sdk\\10.0.301/PortableRuntimeIdentifierGraph.json",
+          "runtimeIdentifierGraphPath": "/usr/share/dotnet/sdk/10.0.301/PortableRuntimeIdentifierGraph.json",
           "packagesToPrune": {
             "Microsoft.AspNetCore": "(,10.0.32767]",
             "Microsoft.AspNetCore.Antiforgery": "(,10.0.32767]",
