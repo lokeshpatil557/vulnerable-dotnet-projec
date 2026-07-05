@@ -1,4 +1,5 @@
 <<<<<<< Updated upstream
+<<<<<<< Updated upstream
 [HttpGet("/api/search")]
 public IActionResult Search(string q)
 {
@@ -48,6 +49,26 @@ Here is a summary of the report:
 * Consider updating other dependencies to their latest versions to ensure the project is using the most secure and up-to-date libraries.
 
 Overall, the report provides a detailed analysis of the project's dependencies and vulnerabilities, and offers recommendations for updating dependencies to fix vulnerabilities and improve the project's security.
+>>>>>>> Stashed changes
+=======
+[HttpGet("/api/search")]
+public IActionResult Search(string q)
+{
+    var searchTerm = q.Trim();
+    var products = _products.Search(searchTerm);
+    return View("Index", products);
+}
+
+// In the ProductService class
+public List<Product> Search(string searchTerm)
+{
+    using (var context = new DbContext())
+    {
+        return context.Products
+            .Where(p => p.Name.Contains(searchTerm))
+            .ToList();
+    }
+}
 >>>>>>> Stashed changes
 
 
