@@ -593,8 +593,16 @@ jobs:
           git config user.name  "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
+          # Preserve any uncommitted remediation/report changes before switching branches.
+          STASH_MESSAGE="workflow-push-$(date +%s)"
+          git stash push -u -m "$STASH_MESSAGE" >/dev/null 2>&1 || true
+
           git checkout "$PARENT"
           git checkout -b "$NEW_BRANCH"
+
+          if git stash list --format='%gd %gs' | grep -F "$STASH_MESSAGE" >/dev/null 2>&1; then
+            git stash pop >/dev/null 2>&1 || true
+          fi
 
           # Re-stage on the new branch (working tree carries over, but be safe).
           git add -A
@@ -603,8 +611,9 @@ jobs:
           # Local compile-check on the new branch (catches line-ending drift).
           if ! dotnet build OWASPDotNetLab/OWASPDotNetLab.csproj --configuration Release --no-restore; then
             echo "::error::Local compile-check on new branch failed. Aborting push."
+            git stash push -u -m "workflow-build-failure-$(date +%s)" >/dev/null 2>&1 || true
             git checkout "$PARENT"
-            git branch -D "$NEW_BRANCH"
+            git branch -D "$NEW_BRANCH" 2>/dev/null || true
             exit 1
           fi
 
