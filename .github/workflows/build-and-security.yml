@@ -30,6 +30,7 @@ env:
   NVIDIA_MODEL: meta/llama-3.1-70b-instruct
   NVIDIA_TEMPERATURE: "0.0"
   NVIDIA_MAX_TOKENS: "8192"
+  SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
 
 jobs:
   # ---------------------------------------------------------------
@@ -51,7 +52,7 @@ jobs:
             10.0.x
 
       - name: SonarQube Scan
-        if: ${{ secrets.SONAR_TOKEN != '' }}
+        if: ${{ env.SONAR_TOKEN != '' }}
         uses: SonarSource/sonarqube-scan-action@v5.0.0
         with:
           projectBaseDir: .
