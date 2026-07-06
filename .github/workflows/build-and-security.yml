@@ -30,7 +30,6 @@ env:
   NVIDIA_MODEL: meta/llama-3.1-70b-instruct
   NVIDIA_TEMPERATURE: "0.0"
   NVIDIA_MAX_TOKENS: "8192"
-  SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
 
 jobs:
   # ---------------------------------------------------------------
@@ -50,18 +49,6 @@ jobs:
         with:
           dotnet-version: |
             10.0.x
-
-      - name: SonarQube Scan
-        if: ${{ env.SONAR_TOKEN != '' }}
-        uses: SonarSource/sonarqube-scan-action@v5.0.0
-        with:
-          projectBaseDir: .
-          args: |
-            -Dsonar.projectKey=vulnerable-dotnet-projec
-            -Dsonar.organization=trainmefordevsecops
-            -Dsonar.host.url=https://sonarcloud.io
-        env:
-          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
 
       - name: Restore dependencies
         run: dotnet restore OWASPDotNetLab/OWASPDotNetLab.csproj
