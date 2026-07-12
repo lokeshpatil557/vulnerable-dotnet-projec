@@ -1,5 +1,5 @@
 name: Build & Security (NVIDIA CI pipeline)
-
+# commented out until the NVIDIA API key is configured in the repo secrets.
 # Trigger only on the development branch while the pipeline is being built.
 # Once the pipeline stabilises, broaden to feature/safe-backup* + master
 # so every chain step is cut from the previous tip.
