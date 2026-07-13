@@ -1,0 +1,1325 @@
+name: Build & Security (NVIDIA CI pipeline)
+
+on:
+  push:
+    branches:
+      - feature/vulnerability_SB_NVD_6_steps
+  pull_request:
+    branches:
+      - feature/vulnerability_SB_NVD_6_steps
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  NVIDIA_BASE_URL: https://integrate.api.nvidia.com/v1/chat/completions
+  NVIDIA_MODEL: meta/llama-3.1-70b-instruct
+  NVIDIA_TEMPERATURE: "0.0"
+  NVIDIA_MAX_TOKENS: "12000"
+
+jobs:
+  build:
+    name: Build (.NET MVC)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up .NET SDK 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+          cache: true
+
+      - name: Restore dependencies
+        run: dotnet restore OWASPDotNetLab/OWASPDotNetLab.csproj
+
+      - name: Build app
+        run: dotnet build OWASPDotNetLab/OWASPDotNetLab.csproj -c Release --no-restore
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: dotnet-app-build
+          path: OWASPDotNetLab/bin/Release/net8.0/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  security:
+    name: Security
+    runs-on: ubuntu-latest
+    needs: build
+    permissions:
+      contents: write
+    env:
+      REPORTS_DIR: .claude/reports
+      SECTIONS_DIR: .claude/reports/sections
+      ASSESSMENT_REPORT: .claude/reports/SECURITY_ASSESSMENT_REPORT.md
+      REMEDIATION_REPORT: .claude/reports/SECURE_REMEDIATION_REPORT.md
+      PUSH_REPORT: .claude/reports/GIT_PUSH_REPORT.md
+    outputs:
+      remediation_applied: ${{ steps.nvidia_remediate.outputs.applied }}
+      remediation_build_status: ${{ steps.nvidia_remediate.outputs.build_status }}
+      remediation_files: ${{ steps.nvidia_remediate.outputs.files }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up .NET SDK 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+          cache: true
+
+      - name: Ensure reports dir exists
+        run: mkdir -p "$REPORTS_DIR" "$SECTIONS_DIR"
+
+      - name: Gitleaks secret scan
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Install curl and jq
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq curl jq >/dev/null
+          curl --version | head -n 1
+          jq --version
+
+      - name: nvidia-scan
+        id: nvidia_scan
+        env:
+          NVIDIA_API_KEY: ${{ secrets.NVIDIAAPIKEY }}
+          SYSTEM_PROMPT_FILE: .claude/agents/vulnerability-scanner.md
+          MAX_SECTION_RETRIES: "3"
+          MAX_CONTINUATIONS: "3"
+          MIN_SECTION_WORDS: "15"
+        run: |
+          set -uo pipefail
+          if [ -z "${NVIDIA_API_KEY:-}" ]; then
+            echo "::warning::NVIDIA_API_KEY repository secret is not set. Writing a placeholder report instead of failing the job."
+            mkdir -p "$(dirname "$ASSESSMENT_REPORT")"
+            {
+              echo "# SECURITY ASSESSMENT REPORT"
+              echo
+              echo "_NVIDIA_API_KEY was not set, so no automated scan could run. Add the secret and re-run this workflow._"
+              for h in "Executive Summary" "Risk Matrix" "Vulnerability Findings" \
+                       "OWASP Top 10 Mapping" "CWE Mapping" "Priority Remediation Roadmap"; do
+                echo
+                echo "# $h"
+                echo
+                echo "_Not generated — NVIDIA_API_KEY missing._"
+              done
+            } > "$ASSESSMENT_REPORT"
+            echo "Wrote placeholder $ASSESSMENT_REPORT."
+            exit 0
+          fi
+
+          USER_PAYLOAD=$(mktemp)
+          {
+            echo "## Repository tree (paths only, capped at 400 entries)"
+            (find . -type f \
+              -not -path './bin/*' \
+              -not -path './obj/*' \
+              -not -path './.git/*' \
+              -not -path './.claude/reports/*' \
+              -not -path './node_modules/*' \
+              | sort | head -n 400) || true
+            echo
+            echo "## File contents (curated — high-signal .NET files)"
+            while IFS= read -r f; do
+              [ -z "$f" ] && continue
+              [ ! -f "$f" ] && continue
+              size=$(wc -c < "$f" 2>/dev/null || echo 0)
+              echo
+              echo "### $f (${size} bytes)"
+              if [ "$size" -gt 16000 ]; then
+                head -c 16000 "$f"
+                echo
+                echo "...FILE TRUNCATED at 16000 bytes..."
+              else
+                cat "$f"
+              fi
+            done < <(
+              printf '%s\n' OWASPDotNetLab/OWASPDotNetLab.csproj
+              find OWASPDotNetLab -type f \( -name 'Program.cs' -o -name '*.cs' -o -name '*.cshtml' -o -name 'appsettings*.json' -o -name 'launchSettings.json' -o -name '*.csproj' \) 2>/dev/null | sort
+            ) | sort -u
+          } > "$USER_PAYLOAD"
+
+          SYSTEM_PROMPT=$(cat "$SYSTEM_PROMPT_FILE")
+
+          echo "=== NVIDIA SCAN: Preparing request ==="
+          echo "Payload size: $(wc -c < "$USER_PAYLOAD") bytes"
+          echo "Model: $NVIDIA_MODEL"
+
+          extract_block() {
+            awk '
+              /^~~~~[Mm]arkdown[[:space:]]*$/ { if (!in_block) {in_block=1; found=1; next} }
+              /^~~~~[[:space:]]*$/            { if (in_block) {in_block=0; exit} }
+              in_block { print }
+              END { if (!found) exit 1 }
+            '
+          }
+
+          extract_lenient() {
+            local raw="$1"
+            local out
+            out=$(printf '%s' "$raw" | awk '
+              /^```[Mm]arkdown[[:space:]]*$/ { if (!in_block) {in_block=1; found=1; next} }
+              /^```[[:space:]]*$/            { if (in_block) {in_block=0; exit} }
+              in_block { print }
+              END { if (!found) exit 1 }
+            ')
+            if [ -n "$out" ]; then printf '%s' "$out"; return 0; fi
+
+            out=$(printf '%s' "$raw" | awk '
+              /^# / && !started { started=1 }
+              started { print }
+            ')
+            if [ -n "$out" ]; then printf '%s' "$out"; return 0; fi
+
+            printf '%s' "$raw"
+          }
+
+          dedupe_vuln_blocks() {
+            awk '
+              /^### VULN-[0-9]+/ {
+                match($0, /VULN-[0-9]+/)
+                vid = substr($0, RSTART, RLENGTH)
+                if (vid in seen) { skip = 1; next }
+                seen[vid] = 1
+                skip = 0
+              }
+              !skip { print }
+            '
+          }
+
+          duplicate_vuln_ids() {
+            printf '%s' "$1" | grep -oE 'VULN-[0-9]+' | sort | uniq -d
+          }
+
+          save_section_file() {
+            local slug="$1" content="$2"
+            printf '%s\n' "$content" > "$SECTIONS_DIR/${slug}.md"
+            echo "[$slug] saved → $SECTIONS_DIR/${slug}.md ($(printf '%s' "$content" | wc -c) bytes)"
+          }
+
+          contains_other_heading() {
+            local block="$1" own="$2"; shift 2
+            for h in "$@"; do
+              [ "$h" = "$own" ] && continue
+              if printf '%s\n' "$block" | grep -q "^# ${h}"; then
+                return 0
+              fi
+            done
+            return 1
+          }
+
+          call_nvidia() {
+            local user_msg="$1" temp="$2"
+            local REQUEST_BODY RESPONSE_FILE HTTP_CODE
+            REQUEST_BODY=$(jq -n \
+              --arg model "$NVIDIA_MODEL" --arg sys "$SYSTEM_PROMPT" --arg user "$user_msg" \
+              --argjson temp "$temp" --argjson mtok "$NVIDIA_MAX_TOKENS" \
+              '{model:$model, temperature:$temp, max_tokens:$mtok,
+                messages:[{role:"system",content:$sys},{role:"user",content:$user}]}' )
+            RESPONSE_FILE=$(mktemp)
+            HTTP_CODE=$(curl -sS -o "$RESPONSE_FILE" -w "%{http_code}" \
+              -H "Authorization: Bearer $NVIDIA_API_KEY" -H "Content-Type: application/json" \
+              --connect-timeout 60 --max-time 1200 \
+              --retry 5 --retry-delay 15 --retry-all-errors --retry-max-time 900 \
+              -X POST "$NVIDIA_BASE_URL" -d "$REQUEST_BODY" || echo "000")
+            if [ "$HTTP_CODE" != "200" ]; then
+              echo "::warning::NVIDIA call HTTP $HTTP_CODE — will retry, not aborting."
+              cat "$RESPONSE_FILE" || true
+              rm -f "$RESPONSE_FILE"
+              ASSISTANT=""
+              FINISH_REASON="error"
+              return 1
+            fi
+            ASSISTANT=$(jq -r '.choices[0].message.content // ""' "$RESPONSE_FILE")
+            FINISH_REASON=$(jq -r '.choices[0].finish_reason // ""' "$RESPONSE_FILE")
+            rm -f "$RESPONSE_FILE"
+            return 0
+          }
+
+          generate_section() {
+            local section_id="$1" prompt_file="$2" report_file="$3" log_file="$4"
+            local own_heading="$5" all_headings_csv="$6" extra_context="${7:-}"
+            local attempt=0 temp="$NVIDIA_TEMPERATURE" failure_note=""
+            local best_block="" best_len=0
+            SECTION_DEGRADED=0
+
+            while [ "$attempt" -lt "$MAX_SECTION_RETRIES" ]; do
+              attempt=$((attempt + 1))
+              echo "[$section_id] attempt $attempt/$MAX_SECTION_RETRIES (temp=$temp)"
+
+              local base_msg
+              base_msg="$(cat "$USER_PAYLOAD")
+
+          ---
+          ${extra_context}
+
+          ## Section to produce NOW: ${section_id}
+
+          $(cat "$prompt_file")
+
+          ${failure_note}
+
+          Emit ONLY the '${own_heading}' section — no other report sections.
+          Do NOT repeat VULN-IDs already written. Do NOT output the full report.
+
+          Emit ONLY this section, formatted as a single Markdown fenced code block.
+          Use exactly four tilde characters for the OUTER fence:
+
+          ~~~~markdown
+          ...this section's content, with its '# <Section Name>' header...
+          ~~~~
+
+          No other sections. No preamble. No postamble. Stop after the closing fence."
+
+              local raw_accum="" sub=0 msg="$base_msg" call_failed=0
+              while [ "$sub" -lt "$MAX_CONTINUATIONS" ]; do
+                sub=$((sub + 1))
+                if ! call_nvidia "$msg" "$temp"; then
+                  call_failed=1
+                  break
+                fi
+                raw_accum+="$ASSISTANT"
+                {
+                  echo "=== $section_id attempt $attempt sub $sub (finish_reason=$FINISH_REASON) ==="
+                  printf '%s\n' "$ASSISTANT" | head -c 2000
+                  echo "--- END ---"
+                } >> "$log_file"
+
+                if [ "$FINISH_REASON" != "length" ]; then break; fi
+
+                echo "[$section_id] truncated, requesting continuation ($sub/$MAX_CONTINUATIONS)"
+                local tail_ctx
+                tail_ctx=$(printf '%s' "$raw_accum" | tail -c 2000)
+                msg="Continue the '${section_id}' section EXACTLY where you left off. Do not repeat any text.
+          Here is the end of what you already wrote:
+
+          ${tail_ctx}
+
+          Continue from immediately after that. When complete, close with the ~~~~ fence."
+              done
+
+              if [ "${#raw_accum}" -gt "$best_len" ]; then
+                best_block="$raw_accum"
+                best_len="${#raw_accum}"
+              fi
+
+              if [ "$call_failed" -eq 1 ]; then
+                echo "::warning::[$section_id] API call failed on attempt $attempt; retrying."
+                failure_note="NOTE: the previous request failed; try again."
+                temp=$(awk -v t="$temp" 'BEGIN{printf "%.1f", (t+0.2>0.9)?0.9:t+0.2}')
+                continue
+              fi
+
+              if [ "$FINISH_REASON" = "length" ]; then
+                echo "::warning::[$section_id] still truncated after $MAX_CONTINUATIONS continuations; retrying."
+                failure_note="NOTE: your previous attempt was truncated before completion. Be more concise per item so the full section fits."
+                temp=$(awk -v t="$temp" 'BEGIN{printf "%.1f", (t+0.2>0.9)?0.9:t+0.2}')
+                continue
+              fi
+
+              local BLOCK
+              if ! BLOCK=$(printf '%s' "$raw_accum" | extract_block); then
+                echo "::warning::[$section_id] no valid fence found; retrying."
+                echo "::group::[$section_id] raw output (first 1500 chars) — for diagnosis"
+                printf '%s\n' "$raw_accum" | head -c 1500
+                echo
+                echo "::endgroup::"
+                failure_note="NOTE: your previous attempt did not wrap the section in the exact ~~~~markdown / ~~~~ fence. Do not use triple backticks. Start your reply with the literal line ~~~~markdown and end it with the literal line ~~~~ — nothing before or after."
+                temp=$(awk -v t="$temp" 'BEGIN{printf "%.1f", (t+0.2>0.9)?0.9:t+0.2}')
+                continue
+              fi
+
+              IFS=',' read -ra ALL_HEADINGS <<< "$all_headings_csv"
+              if contains_other_heading "$BLOCK" "$own_heading" "${ALL_HEADINGS[@]}"; then
+                echo "::warning::[$section_id] leaked another section's heading; retrying."
+                failure_note="NOTE: your previous attempt included content belonging to a different section. Only output '${own_heading}'."
+                temp=$(awk -v t="$temp" 'BEGIN{printf "%.1f", (t+0.2>0.9)?0.9:t+0.2}')
+                continue
+              fi
+
+              if [ "$section_id" = "vulnerability_findings" ]; then
+                BLOCK=$(printf '%s' "$BLOCK" | dedupe_vuln_blocks)
+              fi
+
+              local DUP_IDS
+              DUP_IDS=$(duplicate_vuln_ids "$BLOCK" || true)
+              if [ -n "$DUP_IDS" ]; then
+                echo "::warning::[$section_id] duplicate VULN-IDs: $(printf '%s' "$DUP_IDS" | tr '\n' ' ')"
+                failure_note="NOTE: you listed the same VULN-ID more than once ($(printf '%s' "$DUP_IDS" | tr '\n' ' ')). Each VULN-ID must appear exactly once in this section."
+                temp=$(awk -v t="$temp" 'BEGIN{printf "%.1f", (t+0.2>0.9)?0.9:t+0.2}')
+                continue
+              fi
+
+              if [ -n "$extra_context" ] && [ -n "${PARSED_IDS:-}" ]; then
+                local USED_IDS UNKNOWN_IDS
+                USED_IDS=$(printf '%s' "$BLOCK" | grep -oE 'VULN-[0-9]+' | sort -u || true)
+                UNKNOWN_IDS=$(comm -23 <(printf '%s\n' "$USED_IDS") <(printf '%s\n' "$PARSED_IDS" | sort -u) || true)
+                if [ -n "$UNKNOWN_IDS" ]; then
+                  echo "::warning::[$section_id] referenced unknown IDs: $(printf '%s' "$UNKNOWN_IDS" | tr '\n' ' ')"
+                  failure_note="NOTE: you referenced VULN-IDs not in the provided findings list ($(printf '%s' "$UNKNOWN_IDS" | tr '\n' ' ')). Only use IDs from the list given to you."
+                  temp=$(awk -v t="$temp" 'BEGIN{printf "%.1f", (t+0.2>0.9)?0.9:t+0.2}')
+                  continue
+                fi
+              fi
+
+              local wc_words
+              wc_words=$(printf '%s' "$BLOCK" | wc -w)
+              if [ "$wc_words" -lt "$MIN_SECTION_WORDS" ]; then
+                echo "::warning::[$section_id] suspiciously short ($wc_words words); retrying."
+                failure_note="NOTE: your previous attempt was too short/empty. Produce the full section with real content."
+                temp=$(awk -v t="$temp" 'BEGIN{printf "%.1f", (t+0.2>0.9)?0.9:t+0.2}')
+                continue
+              fi
+
+              {
+                echo
+                echo "<!-- BEGIN SECTION: $section_id -->"
+                printf '%s\n' "$BLOCK"
+                echo "<!-- END SECTION: $section_id -->"
+                echo
+              } >> "$report_file"
+
+              save_section_file "$section_id" "$BLOCK"
+              GENERATED_BLOCK="$BLOCK"
+              echo "[$section_id] OK — appended $(printf '%s' "$BLOCK" | wc -c) bytes on attempt $attempt"
+              return 0
+            done
+
+            echo "::warning::[$section_id] exhausted $MAX_SECTION_RETRIES attempts; using best-effort fallback."
+            SECTION_DEGRADED=1
+
+            local FALLBACK
+            if [ -n "$best_block" ]; then
+              FALLBACK=$(extract_lenient "$best_block")
+            else
+              FALLBACK=""
+            fi
+            FALLBACK=$(printf '%s' "$FALLBACK" | tr -d '\000')
+
+            if [ "$section_id" = "vulnerability_findings" ] && [ -n "$FALLBACK" ]; then
+              FALLBACK=$(printf '%s' "$FALLBACK" | dedupe_vuln_blocks)
+            fi
+
+            if ! printf '%s' "$FALLBACK" | grep -q "^# ${own_heading}"; then
+              FALLBACK="# ${own_heading}
+
+          _This section could not be fully validated after ${MAX_SECTION_RETRIES} attempts and may be incomplete or unvalidated. Manual review recommended._
+
+          ${FALLBACK}"
+            fi
+
+            {
+              echo
+              echo "<!-- BEGIN SECTION: $section_id (DEGRADED — best effort, not fully validated) -->"
+              printf '%s\n' "$FALLBACK"
+              echo "<!-- END SECTION: $section_id -->"
+              echo
+            } >> "$report_file"
+
+            save_section_file "$section_id" "$FALLBACK"
+            echo "$section_id" >> "$DEGRADED_LOG"
+            GENERATED_BLOCK="$FALLBACK"
+            echo "[$section_id] DEGRADED — appended $(printf '%s' "$FALLBACK" | wc -c) fallback bytes"
+            return 0
+          }
+
+          PROMPT_DIR=$(mktemp -d)
+          cat > "$PROMPT_DIR/executive_summary.txt" <<'PROMPT_EOF'
+          Produce the '# Executive Summary' section of SECURITY_ASSESSMENT_REPORT.md. Cover: (a) scope reviewed, (b) methodology (check categories from your system prompt actually applied), (c) one-paragraph risk posture, (d) finding counts by severity — USE THE EXACT COUNTS GIVEN TO YOU BELOW, do not recompute them. Do NOT list individual findings here.
+          PROMPT_EOF
+
+          cat > "$PROMPT_DIR/risk_matrix.txt" <<'PROMPT_EOF'
+          Produce ONLY the '# Risk Matrix' section: a Markdown table, columns 'Severity' and 'Likelihood', rows for each combination. Populate counts using ONLY the VULN-IDs given to you below — do not invent additional findings. Add one sentence on methodology.
+          PROMPT_EOF
+
+          cat > "$PROMPT_DIR/vulnerability_findings.txt" <<'PROMPT_EOF'
+          Produce ONLY the '# Vulnerability Findings' section. For EACH finding use this exact schema:
+
+          ### VULN-<NNN> — <Vulnerability Name>
+
+          - **CWE:** CWE-<id>
+          - **OWASP Top 10:** <category, e.g. A01:2021 - Broken Access Control>
+          - **Severity:** Critical | High | Medium | Low
+          - **Affected File:** `<repo-relative path>`
+          - **Affected Method / Class:** `<name>`
+          - **Vulnerable Code:**
+            ```csharp
+            <verbatim snippet — copy-paste from the input>
+            ```
+          - **Root Cause:** <one sentence>
+          - **Exploitation Scenario:** <one paragraph>
+          - **Business Impact:** <one paragraph>
+          - **Confidence:** High | Medium | Low
+
+          Order Critical → High → Medium → Low. Number VULN-IDs sequentially starting at VULN-001. Do NOT include any other section.
+          PROMPT_EOF
+
+          cat > "$PROMPT_DIR/owasp_mapping.txt" <<'PROMPT_EOF'
+          Produce ONLY the '# OWASP Top 10 Mapping' section: for each OWASP category present, list the category name and the VULN-IDs given to you below that map to it. Use ONLY those VULN-IDs — do not invent new ones. Do NOT include any other section.
+          PROMPT_EOF
+
+          cat > "$PROMPT_DIR/cwe_mapping.txt" <<'PROMPT_EOF'
+          Produce ONLY the '# CWE Mapping' section: for each CWE present, list the CWE ID + name and the VULN-IDs given to you below that map to it. Use ONLY those VULN-IDs. Do NOT include any other section.
+          PROMPT_EOF
+
+          cat > "$PROMPT_DIR/remediation_roadmap.txt" <<'PROMPT_EOF'
+          Produce ONLY the '# Priority Remediation Roadmap' section: ordered list (Critical → Low) of remediation steps, ONE PER VULN-ID GIVEN TO YOU BELOW — do not invent additional VULN-IDs. 1-3 sentence fix each. End with '## Next Steps' — top 3 actions. Do NOT include any other section.
+          PROMPT_EOF
+
+          SECTIONS_DISPLAY_ORDER=(
+            "Executive Summary|executive_summary"
+            "Risk Matrix|risk_matrix"
+            "Vulnerability Findings|vulnerability_findings"
+            "OWASP Top 10 Mapping|owasp_mapping"
+            "CWE Mapping|cwe_mapping"
+            "Priority Remediation Roadmap|remediation_roadmap"
+          )
+          ALL_HEADINGS_CSV=$(printf '%s\n' "${SECTIONS_DISPLAY_ORDER[@]}" | awk -F'|' '{printf "%s,", $1}' | sed 's/,$//')
+
+          REPORT_PARTS=$(mktemp)
+          SECTION_LOG=$(mktemp)
+          DEGRADED_LOG=$(mktemp)
+
+          REQUEST_NUM=0
+          next_request() { REQUEST_NUM=$((REQUEST_NUM + 1)); echo "=== API Request ${REQUEST_NUM}/6: $1 → $SECTIONS_DIR/$2.md ==="; }
+
+          next_request "Vulnerability Findings (source of truth)" "vulnerability_findings"
+          generate_section "vulnerability_findings" "$PROMPT_DIR/vulnerability_findings.txt" "$REPORT_PARTS" "$SECTION_LOG" "Vulnerability Findings" "$ALL_HEADINGS_CSV" ""
+          FINDINGS_BLOCK="$GENERATED_BLOCK"
+
+          echo "=== Parse real VULN-IDs (local, no API call) ==="
+          PARSED_LIST=$(printf '%s\n' "$FINDINGS_BLOCK" | awk '
+            /^### VULN-[0-9]+/      { id=$2; sub(/^VULN-/,"",id); vid="VULN-"id }
+            /\*\*CWE:\*\*/          { cwe=$0; sub(/.*\*\*CWE:\*\* */,"",cwe) }
+            /\*\*OWASP Top 10:\*\*/ { owasp=$0; sub(/.*\*\*OWASP Top 10:\*\* */,"",owasp) }
+            /\*\*Severity:\*\*/     { sev=$0; sub(/.*\*\*Severity:\*\* */,"",sev);
+                                       print vid " | " cwe " | " owasp " | " sev }
+          ')
+          PARSED_IDS=$(printf '%s\n' "$FINDINGS_BLOCK" | grep -oE 'VULN-[0-9]+' | sort -u)
+          CRIT=$(printf '%s\n' "$PARSED_LIST" | grep -ic 'Critical' || true)
+          HIGH=$(printf '%s\n' "$PARSED_LIST" | grep -ic ' High' || true)
+          MED=$(printf '%s\n' "$PARSED_LIST" | grep -ic 'Medium' || true)
+          LOW=$(printf '%s\n' "$PARSED_LIST" | grep -ic ' Low' || true)
+          echo "Parsed $(printf '%s\n' "$PARSED_IDS" | grep -c . || echo 0) findings — Critical:$CRIT High:$HIGH Medium:$MED Low:$LOW"
+
+          MAPPING_CONTEXT="## Real findings to reference (use ONLY these VULN-IDs, do not invent more)
+          Format: VULN-ID | CWE | OWASP category | Severity
+
+          ${PARSED_LIST}"
+
+          echo "=== API Requests 2–5: sections grounded on parsed list ==="
+          for entry in "Risk Matrix|risk_matrix" "OWASP Top 10 Mapping|owasp_mapping" \
+                       "CWE Mapping|cwe_mapping" "Priority Remediation Roadmap|remediation_roadmap"; do
+            heading="${entry%%|*}"; slug="${entry##*|}"
+            next_request "$heading" "$slug"
+            generate_section "$slug" "$PROMPT_DIR/${slug}.txt" "$REPORT_PARTS" "$SECTION_LOG" "$heading" "$ALL_HEADINGS_CSV" "$MAPPING_CONTEXT"
+          done
+
+          SUMMARY_CONTEXT="## Real finding counts (use these exact numbers, do not recompute)
+          Critical: ${CRIT} | High: ${HIGH} | Medium: ${MED} | Low: ${LOW}
+          Total findings: $(printf '%s\n' "$PARSED_IDS" | grep -c . || echo 0)"
+
+          next_request "Executive Summary" "executive_summary"
+          generate_section "executive_summary" "$PROMPT_DIR/executive_summary.txt" "$REPORT_PARTS" "$SECTION_LOG" "Executive Summary" "$ALL_HEADINGS_CSV" "$SUMMARY_CONTEXT"
+
+          if [ -s "$DEGRADED_LOG" ]; then
+            echo "::warning::Sections generated via best-effort fallback (see report for details): $(paste -sd ', ' "$DEGRADED_LOG")"
+          else
+            echo "All sections generated and validated cleanly."
+          fi
+
+          {
+            echo "# SECURITY ASSESSMENT REPORT"
+            echo
+            echo "_Generated by the NVIDIA vulnerability scanner on $(date -u +%Y-%m-%dT%H:%M:%SZ)._"
+            echo "_Model: ${NVIDIA_MODEL} (build.nvidia.com)._"
+            echo
+            echo "## Contents"
+            echo
+            echo "1. [Executive Summary](#executive-summary)"
+            echo "2. [Risk Matrix](#risk-matrix)"
+            echo "3. [Vulnerability Findings](#vulnerability-findings)"
+            echo "4. [OWASP Top 10 Mapping](#owasp-top-10-mapping)"
+            echo "5. [CWE Mapping](#cwe-mapping)"
+            echo "6. [Priority Remediation Roadmap](#priority-remediation-roadmap)"
+            echo
+
+            for entry in "${SECTIONS_DISPLAY_ORDER[@]}"; do
+              slug="${entry##*|}"
+              section_path="$SECTIONS_DIR/${slug}.md"
+              if [ -s "$section_path" ]; then
+                cat "$section_path"
+                echo
+              else
+                echo "::warning::Section file missing or empty: $section_path — falling back to stitched buffer." >&2
+                awk -v marker="BEGIN SECTION: $slug" '
+                  $0 ~ marker {flag=1; next}
+                  /END SECTION:/ {flag=0}
+                  flag {print}
+                ' "$REPORT_PARTS"
+              fi
+            done
+          } > "$ASSESSMENT_REPORT"
+
+          REPORT_BYTES=$(wc -c < "$ASSESSMENT_REPORT")
+          echo "Report size: $REPORT_BYTES bytes"
+
+          if [ "$REPORT_BYTES" -lt 200 ]; then
+            echo "::warning::Assessment report suspiciously small ($REPORT_BYTES bytes) — writing a placeholder note instead of failing the job."
+            echo "" >> "$ASSESSMENT_REPORT"
+            echo "_Warning: the generated report was unexpectedly small. Check the nvidia-scan-transcript artifact for details._" >> "$ASSESSMENT_REPORT"
+          fi
+          for expected_heading in \
+            "# Executive Summary" "# Risk Matrix" "# Vulnerability Findings" \
+            "# OWASP Top 10 Mapping" "# CWE Mapping" "# Priority Remediation Roadmap"; do
+            if ! grep -Fq "$expected_heading" "$ASSESSMENT_REPORT"; then
+              echo "::warning::Assessment report missing heading '$expected_heading' — inserting placeholder instead of failing."
+              {
+                echo
+                echo "$expected_heading"
+                echo
+                echo "_This section could not be generated. See the nvidia-scan-transcript artifact for details._"
+              } >> "$ASSESSMENT_REPORT"
+            fi
+          done
+
+          cp "$SECTION_LOG" .claude/reports/nvidia-scan-transcript.log || true
+          echo "Wrote $ASSESSMENT_REPORT ($REPORT_BYTES bytes). Job always completes — see warnings above for any degraded sections."
+
+      - name: nvidia-remediate
+        id: nvidia_remediate
+        env:
+          NVIDIA_API_KEY: ${{ secrets.NVIDIAAPIKEY }}
+          SYSTEM_PROMPT_FILE: .claude/agents/vulnerability-remediator.md
+          MAX_REM_RETRIES: "3"
+          MAX_CONTINUATIONS: "4"
+          MIN_REPORT_WORDS: "20"
+        run: |
+          set -uo pipefail
+
+          APPLIED=0
+          BUILD_STATUS="skipped"
+          FILES_JSON="[]"
+          REM_LOG=$(mktemp)
+
+          write_outputs() {
+            {
+              echo "applied=${APPLIED}"
+              echo "build_status=${BUILD_STATUS}"
+              echo "files=${FILES_JSON}"
+            } >> "$GITHUB_OUTPUT"
+          }
+
+          trap write_outputs EXIT
+
+          write_placeholder_report() {
+            local status_line="$1"
+            mkdir -p "$(dirname "$REMEDIATION_REPORT")"
+            {
+              echo "# Remediation Summary"
+              echo
+              echo "Build verified: ${status_line}"
+              echo
+              echo "## Total Findings by Severity"
+              echo "| Severity | Number of Findings |"
+              echo "| --- | --- |"
+              echo "| Critical | 0 |"
+              echo "| High | 0 |"
+              echo "| Medium | 0 |"
+              echo "| Low | 0 |"
+              echo
+              echo "## Build Verified"
+              echo "Build verified: ${status_line}"
+              echo
+              echo "## Changes Made"
+              echo "None"
+              echo
+              echo "## Changes That Remained — Due To Build Breakage"
+              echo "None"
+              echo
+              echo "## Files Referenced"
+              echo "None"
+              echo
+              echo "## Vulnerability Remediations"
+              echo "_No remediations were generated._"
+              echo
+              echo "## Security Improvements"
+              echo "_Not generated — see Build Verified line above._"
+              echo
+              echo "## Residual Risks"
+              echo "_Not generated — see Build Verified line above._"
+              echo
+              echo "## Secure Coding Recommendations"
+              echo "_Not generated — see Build Verified line above._"
+            } > "$REMEDIATION_REPORT"
+          }
+
+          if [ ! -s "$ASSESSMENT_REPORT" ]; then
+            echo "::warning::Assessment report missing or empty at $ASSESSMENT_REPORT; writing placeholder remediation report."
+            write_placeholder_report "not run — assessment report was missing"
+            BUILD_STATUS="skipped"
+            exit 0
+          fi
+
+          if [ -z "${NVIDIA_API_KEY:-}" ]; then
+            echo "::warning::NVIDIA_API_KEY repository secret is not set; writing placeholder remediation report."
+            write_placeholder_report "not run — NVIDIA_API_KEY missing"
+            BUILD_STATUS="skipped"
+            exit 0
+          fi
+
+          USER_PAYLOAD=$(mktemp)
+          {
+            echo "## SECURITY_ASSESSMENT_REPORT.md ($(wc -c < "$ASSESSMENT_REPORT") bytes)"
+            cat "$ASSESSMENT_REPORT"
+            echo
+            echo
+            echo "## Referenced source files (curated — exactly those named under '**Affected File:**')"
+            AFFECTED_PATHS=$(mktemp)
+            if [ -s "$SECTIONS_DIR/vulnerability_findings.md" ]; then
+              grep -oE '`[^`]+`' "$SECTIONS_DIR/vulnerability_findings.md" \
+                | tr -d '`' | sort -u > "$AFFECTED_PATHS"
+            else
+              grep -oE '`[^`]+`' "$ASSESSMENT_REPORT" | tr -d '`' | sort -u > "$AFFECTED_PATHS"
+            fi
+
+            while IFS= read -r f; do
+              [ -z "$f" ] && continue
+              if [ ! -f "$f" ]; then
+                echo
+                echo "### $f (NOT FOUND ON DISK — skipped)"
+                continue
+              fi
+              size=$(wc -c < "$f" 2>/dev/null || echo 0)
+              echo
+              echo "### $f (${size} bytes)"
+              if [ "$size" -gt 16000 ]; then
+                head -c 16000 "$f"
+                echo
+                echo "...FILE TRUNCATED at 16000 bytes..."
+              else
+                cat "$f"
+              fi
+            done < "$AFFECTED_PATHS"
+
+            rm -f "$AFFECTED_PATHS"
+
+            echo
+            echo
+            echo "## OWASPDotNetLab.csproj ($(wc -c < OWASPDotNetLab/OWASPDotNetLab.csproj 2>/dev/null || echo 0) bytes)"
+            if [ -f OWASPDotNetLab/OWASPDotNetLab.csproj ]; then
+              cat OWASPDotNetLab/OWASPDotNetLab.csproj
+            else
+              echo "_OWASPDotNetLab.csproj not found at repository root._"
+            fi
+          } > "$USER_PAYLOAD"
+
+          SYSTEM_PROMPT=$(cat "$SYSTEM_PROMPT_FILE")
+
+          echo "=== NVIDIA REMEDIATE: Preparing request ==="
+          echo "Payload size: $(wc -c < "$USER_PAYLOAD") bytes"
+          echo "Model: $NVIDIA_MODEL"
+
+          call_nvidia() {
+            local user_msg="$1" temp="$2"
+            local REQUEST_BODY RESPONSE_FILE HTTP_CODE
+            REQUEST_BODY=$(jq -n \
+              --arg model "$NVIDIA_MODEL" --arg sys "$SYSTEM_PROMPT" --arg user "$user_msg" \
+              --argjson temp "$temp" --argjson mtok "$NVIDIA_MAX_TOKENS" \
+              '{model:$model, temperature:$temp, max_tokens:$mtok,
+                messages:[{role:"system",content:$sys},{role:"user",content:$user}]}' )
+            RESPONSE_FILE=$(mktemp)
+            HTTP_CODE=$(curl -sS -o "$RESPONSE_FILE" -w "%{http_code}" \
+              -H "Authorization: Bearer $NVIDIA_API_KEY" -H "Content-Type: application/json" \
+              --connect-timeout 60 --max-time 1500 \
+              --retry 5 --retry-delay 15 --retry-all-errors --retry-max-time 900 \
+              -X POST "$NVIDIA_BASE_URL" -d "$REQUEST_BODY" || echo "000")
+            if [ "$HTTP_CODE" != "200" ]; then
+              echo "::warning::NVIDIA call HTTP $HTTP_CODE — will retry, not aborting."
+              cat "$RESPONSE_FILE" || true
+              rm -f "$RESPONSE_FILE"
+              ASSISTANT=""
+              FINISH_REASON="error"
+              return 1
+            fi
+            ASSISTANT=$(jq -r '.choices[0].message.content // ""' "$RESPONSE_FILE")
+            FINISH_REASON=$(jq -r '.choices[0].finish_reason // ""' "$RESPONSE_FILE")
+            rm -f "$RESPONSE_FILE"
+            return 0
+          }
+
+          extract_fence() {
+            local open="$1" raw="$2"
+            printf '%s' "$raw" | awk -v open="$open" '
+              $0 == open { if (!in_block) {in_block=1; found=1; next} }
+              /^```[[:space:]]*$/ { if (in_block) {in_block=0; exit} }
+              in_block { print }
+              END { if (!found) exit 1 }
+            '
+          }
+
+          attempt=0
+          temp="$NVIDIA_TEMPERATURE"
+          call_failed=0
+          raw_accum=""
+          failure_note=""
+
+          while [ "$attempt" -lt "$MAX_REM_RETRIES" ]; do
+            attempt=$((attempt + 1))
+            echo "[remediate] attempt $attempt/$MAX_REM_RETRIES (temp=$temp)"
+
+            base_msg="$(cat "$USER_PAYLOAD")
+
+          ---
+
+          ${failure_note}
+
+          Emit EXACTLY two fenced code blocks, in this order, with NO text outside them:
+
+          1. A \`\`\`nvidia-patches block: zero or more \`<repo-relative-path>@@@<full new file body>@@@\` records.
+             - Use the literal \`@@@\` separator on its own line.
+             - Each body is the COMPLETE new file contents (first line to last line), ready to be written by \`cat > path <<'NVIDIA_PATCH_EOF' ... NVIDIA_PATCH_EOF\`.
+             - If a file needs no change, do not emit a record.
+             - If no findings are actionable, emit an empty block.
+
+          2. A \`\`\`markdown block: the full contents of SECURE_REMEDIATION_REPORT.md.
+             - It must start with the line \`Build verified: dotnet build passed\` (the workflow will rewrite this on failure paths).
+
+          Do NOT include any text outside the two fenced blocks. Stop after the second closing fence."
+
+            raw_accum=""
+            sub=0
+            msg="$base_msg"
+            call_failed=0
+
+            while [ "$sub" -lt "$MAX_CONTINUATIONS" ]; do
+              sub=$((sub + 1))
+              if ! call_nvidia "$msg" "$temp"; then
+                call_failed=1
+                break
+              fi
+              raw_accum+="$ASSISTANT"
+              {
+                echo "=== remediate attempt $attempt sub $sub (finish_reason=$FINISH_REASON) ==="
+                printf '%s\n' "$ASSISTANT" | head -c 2000
+                echo "--- END ---"
+              } >> "$REM_LOG"
+
+              if [ "$FINISH_REASON" != "length" ]; then break; fi
+
+              echo "[remediate] truncated, requesting continuation ($sub/$MAX_CONTINUATIONS)"
+              tail_ctx=$(printf '%s' "$raw_accum" | tail -c 2000)
+              msg="Continue EXACTLY where you left off. Do not repeat any text. Here is the end of what you already wrote:
+
+          ${tail_ctx}
+
+          Continue from immediately after that. When complete, close the second fenced block with the closing \`\`\` fence."
+            done
+
+            if [ "$call_failed" -eq 1 ]; then
+              echo "::warning::[remediate] API call failed on attempt $attempt; retrying."
+              failure_note="NOTE: the previous request failed; try again."
+              temp=$(awk -v t="$temp" 'BEGIN{printf "%.1f", (t+0.2>0.9)?0.9:t+0.2}')
+              continue
+            fi
+
+            if [ "$FINISH_REASON" = "length" ]; then
+              echo "::warning::[remediate] still truncated after $MAX_CONTINUATIONS continuations; retrying."
+              failure_note="NOTE: your previous attempt was truncated before completion. Be more concise per item so the full response fits."
+              temp=$(awk -v t="$temp" 'BEGIN{printf "%.1f", (t+0.2>0.9)?0.9:t+0.2}')
+              continue
+            fi
+
+            PATCHES_RAW=$(extract_fence '```nvidia-patches' "$raw_accum" || true)
+            REPORT_RAW=$(extract_fence '```markdown' "$raw_accum" || true)
+            if [ -z "$PATCHES_RAW" ] || [ -z "$REPORT_RAW" ]; then
+              echo "::warning::[remediate] missing one or both fenced blocks; retrying."
+              echo "::group::[remediate] raw output (first 1500 chars) — for diagnosis"
+              printf '%s\n' "$raw_accum" | head -c 1500
+              echo
+              echo "::endgroup::"
+              failure_note="NOTE: your previous attempt did not include BOTH fenced blocks (\`\`\`nvidia-patches ... \`\`\` and \`\`\`markdown ... \`\`\`) in the correct order. Emit exactly those two blocks, nothing else."
+              temp=$(awk -v t="$temp" 'BEGIN{printf "%.1f", (t+0.2>0.9)?0.9:t+0.2}')
+              continue
+            fi
+
+            wc_words=$(printf '%s' "$REPORT_RAW" | wc -w)
+            if [ "$wc_words" -lt "$MIN_REPORT_WORDS" ]; then
+              echo "::warning::[remediate] report block suspiciously short ($wc_words words); retrying."
+              failure_note="NOTE: your previous attempt's remediation report was too short. Produce the full report."
+              temp=$(awk -v t="$temp" 'BEGIN{printf "%.1f", (t+0.2>0.9)?0.9:t+0.2}')
+              continue
+            fi
+
+            break
+          done
+
+          if [ -z "${PATCHES_RAW:-}" ] || [ -z "${REPORT_RAW:-}" ]; then
+            echo "::warning::[remediate] exhausted $MAX_REM_RETRIES attempts; writing placeholder report."
+            write_placeholder_report "not run — agent output could not be parsed after $MAX_REM_RETRIES attempts"
+            cp "$REM_LOG" .claude/reports/nvidia-remediate-transcript.log || true
+            BUILD_STATUS="parse_failed"
+            exit 0
+          fi
+
+          echo "=== Parsing patch block ==="
+          PATCHES_APPLIED_LOG=$(mktemp)
+          APPLIED=0
+          FILES_JSON_TMP=$(mktemp)
+          echo "[" > "$FILES_JSON_TMP"
+          first=1
+
+          CLEAN=$(printf '%s' "$PATCHES_RAW" | grep -v '^```')
+          ORDERED=$(printf '%s' "$CLEAN" | awk '
+            /^@@@[[:space:]]*$/ { print "<<<SEP>>>"; next }
+            { print }
+          ')
+
+          phase="path"
+          cur_path=""
+          cur_body=""
+          bad_records=0
+
+          flush_record() {
+            if [ -z "$cur_path" ]; then
+              bad_records=$((bad_records + 1))
+              cur_path=""; cur_body=""; phase="path"
+              return
+            fi
+            case "$cur_path" in
+              "*|*"|/*|../*|..|*/..|*/../*|*..*)
+                echo "::warning::[remediate] rejecting unsafe path: $cur_path"
+                bad_records=$((bad_records + 1))
+                cur_path=""; cur_body=""; phase="path"
+                return
+              ;;
+            esac
+            if [ ! -f "$cur_path" ]; then
+              echo "::warning::[remediate] path not on disk, skipping: $cur_path"
+              bad_records=$((bad_records + 1))
+              cur_path=""; cur_body=""; phase="path"
+              return
+            fi
+            echo "$cur_path" >> "$PATCHES_APPLIED_LOG"
+            cur_path=""; cur_body=""; phase="path"
+          }
+
+          while IFS= read -r line; do
+            if [ "$line" = "<<<SEP>>>" ]; then
+              if [ "$phase" = "body" ]; then
+                flush_record
+              else
+                phase="body"
+              fi
+            elif [ "$phase" = "path" ]; then
+              cur_path="$line"
+            else
+              if [ -z "$cur_body" ]; then
+                cur_body="$line"
+              else
+                cur_body="${cur_body}"$'\n'"$line"
+              fi
+            fi
+          done <<< "$ORDERED"
+
+          if [ "$phase" = "body" ] && [ -n "$cur_path" ]; then
+            flush_record
+          fi
+
+          if [ "$bad_records" -gt 0 ]; then
+            echo "::warning::[remediate] rejected $bad_records patch record(s) on validation."
+          fi
+
+          ATTEMPTED=$(wc -l < "$PATCHES_APPLIED_LOG" | tr -d ' ')
+          echo "[remediate] $ATTEMPTED patch record(s) validated and queued for apply."
+
+          if [ "$ATTEMPTED" -eq 0 ]; then
+            echo "[remediate] no patches to apply (empty patch block — normal outcome)."
+            printf '%s' "$REPORT_RAW" > "$REMEDIATION_REPORT"
+            cp "$REM_LOG" .claude/reports/nvidia-remediate-transcript.log || true
+            BUILD_STATUS="passed"
+            APPLIED=0
+            FILES_JSON="[]"
+            exit 0
+          fi
+
+          PATCH_DIR=$(mktemp -d)
+
+          idx=0
+          phase="path"
+          cur_path=""
+          cur_body=""
+          while IFS= read -r line; do
+            if [ "$line" = "<<<SEP>>>" ]; then
+              if [ "$phase" = "body" ]; then
+                if [ -n "$cur_path" ]; then
+                  idx=$((idx + 1))
+                  body_file="$PATCH_DIR/body-${idx}.txt"
+                  printf '%s\n' "$cur_body" > "$body_file"
+                  printf '%s\n' "$cur_path" > "$PATCH_DIR/path-${idx}.txt"
+                fi
+                cur_path=""; cur_body=""; phase="path"
+              else
+                phase="body"
+              fi
+            elif [ "$phase" = "path" ]; then
+              cur_path="$line"
+            else
+              if [ -z "$cur_body" ]; then
+                cur_body="$line"
+              else
+                cur_body="${cur_body}"$'\n'"$line"
+              fi
+            fi
+          done <<< "$ORDERED"
+
+          if [ "$phase" = "body" ] && [ -n "$cur_path" ]; then
+            idx=$((idx + 1))
+            body_file="$PATCH_DIR/body-${idx}.txt"
+            printf '%s\n' "$cur_body" > "$body_file"
+            printf '%s\n' "$cur_path" > "$PATCH_DIR/path-${idx}.txt"
+          fi
+
+          APPLIED=0
+          for body_file in "$PATCH_DIR"/body-*.txt; do
+            [ -e "$body_file" ] || continue
+            idx="${body_file##*body-}"; idx="${idx%.txt}"
+            path_file="$PATCH_DIR/path-${idx}.txt"
+            [ -e "$path_file" ] || continue
+            path=$(cat "$path_file")
+            [ -z "$path" ] && continue
+
+            echo "[remediate] applying patch: $path"
+            body=$(cat "$body_file")
+            if ! printf '%s\n' "$body" > "$path"; then
+              echo "::warning::[remediate] failed to write $path"
+              continue
+            fi
+            APPLIED=$((APPLIED + 1))
+            if [ "$first" -eq 1 ]; then
+              printf '"%s"' "$path" >> "$FILES_JSON_TMP"
+              first=0
+            else
+              printf ',"%s"' "$path" >> "$FILES_JSON_TMP"
+            fi
+          done
+          echo "]" >> "$FILES_JSON_TMP"
+          FILES_JSON=$(cat "$FILES_JSON_TMP")
+          rm -rf "$PATCH_DIR" "$FILES_JSON_TMP"
+
+          echo "[remediate] applied $APPLIED file(s)."
+
+          echo "=== Build gate: dotnet build -c Release ==="
+          if dotnet build OWASPDotNetLab/OWASPDotNetLab.csproj -c Release --no-restore; then
+            echo "=== Build gate: PASSED ==="
+            printf '%s' "$REPORT_RAW" > "$REMEDIATION_REPORT"
+            cp "$REM_LOG" .claude/reports/nvidia-remediate-transcript.log || true
+            BUILD_STATUS="passed"
+          else
+            echo "::warning::[remediate] build gate FAILED — reverting all patches."
+            git checkout -- .
+            FAILED_REPORT=$(printf '%s' "$REPORT_RAW" | awk '
+              BEGIN { replaced = 0 }
+              /^Build verified:[[:space:]]*/ {
+                if (!replaced) { print "Build verified: failed — all edits reverted"; replaced = 1; next }
+              }
+              { print }
+            ')
+            if ! printf '%s' "$FAILED_REPORT" | grep -q '^Build verified:'; then
+              FAILED_REPORT="Build verified: failed — all edits reverted
+          ${FAILED_REPORT}"
+            fi
+            printf '%s' "$FAILED_REPORT" > "$REMEDIATION_REPORT"
+            cp "$REM_LOG" .claude/reports/nvidia-remediate-transcript.log || true
+            BUILD_STATUS="reverted"
+            APPLIED=0
+            FILES_JSON="[]"
+          fi
+
+      - name: Upload nvidia-scan transcript
+        if: always() && hashFiles('.claude/reports/nvidia-scan-transcript.log') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: nvidia-scan-transcript
+          path: .claude/reports/nvidia-scan-transcript.log
+          retention-days: 30
+
+      - name: Upload section files
+        if: always() && hashFiles('.claude/reports/sections/*.md') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: security-assessment-sections
+          path: .claude/reports/sections/
+          retention-days: 90
+
+      - name: Upload security assessment report
+        if: always() && hashFiles(env.ASSESSMENT_REPORT) != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: security-assessment-report
+          path: ${{ env.ASSESSMENT_REPORT }}
+          retention-days: 90
+
+      - name: Upload nvidia-remediate transcript
+        if: always() && hashFiles('.claude/reports/nvidia-remediate-transcript.log') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: nvidia-remediate-transcript
+          path: .claude/reports/nvidia-remediate-transcript.log
+          retention-days: 30
+
+      - name: Upload secure remediation report
+        if: always() && hashFiles(env.REMEDIATION_REPORT) != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: secure-remediation-report
+          path: ${{ env.REMEDIATION_REPORT }}
+          retention-days: 90
+
+      - name: Stage assessment working-tree changes
+        run: |
+          set -euo pipefail
+          git add -A
+          git add -f "$ASSESSMENT_REPORT" 2>/dev/null || true
+          git add -f "$REMEDIATION_REPORT" 2>/dev/null || true
+          git add -f "$SECTIONS_DIR"/*.md 2>/dev/null || true
+          git status --short
+          echo "---"
+          git diff --cached --stat | tail -n 20
+
+      - name: nvidia-push
+        id: nvidia_push
+        env:
+          CHAIN_PREFIX: feature/vulnerability_SB_NVD_6_steps
+          DEVELOPMENT_BRANCH: feature/vulnerability_SB_NVD_6_steps
+          REMEDIATION_APPLIED: ${{ steps.nvidia_remediate.outputs.applied }}
+          REMEDIATION_BUILD_STATUS: ${{ steps.nvidia_remediate.outputs.build_status }}
+          REMEDIATION_FILES_JSON: ${{ steps.nvidia_remediate.outputs.files }}
+        run: |
+          set -euo pipefail
+
+          if [ ! -s "$ASSESSMENT_REPORT" ]; then
+            echo "::error::Assessment report missing or empty: $ASSESSMENT_REPORT. Aborting push."
+            exit 1
+          fi
+
+          APPLIED_COUNT="${REMEDIATION_APPLIED:-0}"
+          BUILD_STATUS_REM="${REMEDIATION_BUILD_STATUS:-skipped}"
+          REMEDIATION_FILES="${REMEDIATION_FILES_JSON:-[]}"
+          if ! printf '%s' "$REMEDIATION_FILES" | jq -e . >/dev/null 2>&1; then
+            REMEDIATION_FILES="[]"
+          fi
+          REMEDIATION_FILES_COUNT=$(printf '%s' "$REMEDIATION_FILES" | jq 'length' 2>/dev/null || echo 0)
+          echo "Remediation summary: applied=${APPLIED_COUNT} build_status=${BUILD_STATUS_REM} files=${REMEDIATION_FILES_COUNT}"
+
+          if [ -z "$(git status --porcelain)" ]; then
+            echo "Nothing to commit. Skipping push."
+            echo "skipped" > "$PUSH_REPORT"
+            exit 0
+          fi
+
+          REMOTE_REFS=$(git ls-remote --heads origin "${CHAIN_PREFIX}_*" 2>/dev/null || true)
+          LOCAL_BRANCHES=$(git branch --list "${CHAIN_PREFIX}_*" || true)
+          MAX_N=0
+          PARENT="${DEVELOPMENT_BRANCH}"
+          for ref in $REMOTE_REFS $LOCAL_BRANCHES; do
+            ref=${ref##*/}
+            n=$(printf '%s' "$ref" | sed -nE "s/^${CHAIN_PREFIX//\//\\/}_([0-9]+)_.*/\1/p")
+            if [ -n "$n" ] && [ "$n" -gt "$MAX_N" ]; then
+              MAX_N=$n
+              PARENT="$ref"
+            fi
+          done
+          NEW_N=$((MAX_N + 1))
+
+          TS=$(date +%Y-%m-%d_%H-%M-%S)
+          NEW_BRANCH="${CHAIN_PREFIX}_${NEW_N}_${TS}"
+
+          BRANCH_REGEX="^${CHAIN_PREFIX//\//\\/}_[0-9]+_[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{2}-[0-9]{2}-[0-9]{2}$"
+          if ! printf '%s' "$NEW_BRANCH" | grep -qE "$BRANCH_REGEX"; then
+            echo "::error::Computed branch '$NEW_BRANCH' does not match the required format."
+            exit 1
+          fi
+
+          BULLETS_RAW=""
+          if [ "${APPLIED_COUNT:-0}" -gt 0 ] && [ -s "$REMEDIATION_REPORT" ]; then
+            BULLETS_RAW=$(awk '
+                /^## Changes Made[[:space:]]*$/ { flag=1; next }
+                /^## /{ if (flag) exit; }
+                flag && NF { print }
+              ' "$REMEDIATION_REPORT" 2>/dev/null | head -n 8 || true)
+          fi
+          if [ -z "$BULLETS_RAW" ]; then
+            BULLETS_RAW=$(awk '
+                /^# Findings/{flag=1; next}
+                /^# Executive Summary/{ if (!flag) flag=1; next }
+                /^# /{flag=0}
+                flag && NF{print}
+              ' "$ASSESSMENT_REPORT" 2>/dev/null \
+              | sed -nE 's/^[[:space:]]*[-*][[:space:]]*//p' \
+              | head -n 8 || true)
+          fi
+          if [ -z "$BULLETS_RAW" ]; then
+            BULLETS_RAW="automated security scan"
+          fi
+          BULLETS=$(printf '%s\n' "$BULLETS_RAW" | sed 's/[\"]/\\&/g' | sed 's/^/- /' | paste -sd '\n' -)
+
+          if [ "${APPLIED_COUNT:-0}" -gt 0 ]; then
+            SOURCE_LINE="Source: SECURITY_ASSESSMENT_REPORT.md + SECURE_REMEDIATION_REPORT.md (Applied: ${APPLIED_COUNT} patch(es) over ${REMEDIATION_FILES_COUNT} file(s) — Build verified: dotnet build passed)"
+            SUBJECT="NVIDIA git-agent push #${NEW_N} — automated remediation"
+          else
+            SOURCE_LINE="Source: SECURITY_ASSESSMENT_REPORT.md (no code changes — remediation step reported: ${BUILD_STATUS_REM})"
+            SUBJECT="NVIDIA git-agent push #${NEW_N} — security scan report"
+          fi
+          if [ "${#SUBJECT}" -gt 72 ]; then
+            SUBJECT="NVIDIA git-agent push #${NEW_N} — scan report"
+          fi
+
+          COMMIT_MSG=$(printf '%s\n\n%s\n\n%s\n%s\n%s\n\n%s\n' \
+            "$SUBJECT" \
+            "$BULLETS" \
+            "$SOURCE_LINE" \
+            "Parent branch: ${PARENT}" \
+            "Manual merge target: ${DEVELOPMENT_BRANCH} (then main, human review required)" \
+            "Co-Authored-By: github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>")
+
+          echo "Computed push: branch=${NEW_BRANCH} parent=${PARENT} N=${NEW_N} ts=${TS}"
+
+          if [ "$PARENT" != "${DEVELOPMENT_BRANCH}" ]; then
+            git fetch origin "$PARENT" 2>/dev/null || true
+          else
+            git fetch origin "${DEVELOPMENT_BRANCH}" 2>/dev/null || true
+          fi
+
+          git config user.name  "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git stash push -u -m "github-actions-temp"
+          git checkout "$PARENT"
+          git checkout -b "$NEW_BRANCH"
+          git stash pop || true
+          git add -A
+          git add -f "$ASSESSMENT_REPORT" 2>/dev/null || true
+          git add -f "$REMEDIATION_REPORT" 2>/dev/null || true
+          git add -f "$SECTIONS_DIR"/*.md 2>/dev/null || true
+
+          MSG_FILE=$(mktemp)
+          printf '%s' "$COMMIT_MSG" > "$MSG_FILE"
+          git commit -F "$MSG_FILE"
+
+          PUSH_OUT=$(git push -u origin "$NEW_BRANCH" 2>&1)
+          PUSH_RC=$?
+          if [ "$PUSH_RC" -ne 0 ]; then
+            echo "::error::git push failed (rc=$PUSH_RC):"
+            echo "$PUSH_OUT"
+            git checkout "$PARENT"
+            git branch -D "$NEW_BRANCH"
+            exit 1
+          fi
+
+          COMMIT_SHA=$(git rev-parse HEAD)
+          REMOTE_URL=$(git remote get-url origin)
+          git checkout "$PARENT"
+
+          if [ "${APPLIED_COUNT:-0}" -gt 0 ]; then
+            PUSHED_FILES=$(git show --stat --name-only --format="" "$COMMIT_SHA")
+            APPLIED_PATHS_LIST=$(printf '%s' "$REMEDIATION_FILES" | jq -r '.[]' 2>/dev/null || true)
+          else
+            PUSHED_FILES=$(git show --stat --name-only --format="" "$COMMIT_SHA")
+            APPLIED_PATHS_LIST=""
+          fi
+
+          {
+            echo "# Git Push Report — NVIDIA git-agent Push #${NEW_N}"
+            echo
+            echo "- **Development branch:** \`${DEVELOPMENT_BRANCH}\`"
+            echo "- **Parent branch:** \`${PARENT}\`"
+            echo "- **Push branch:** \`${NEW_BRANCH}\`"
+            echo "- **Push time:** ${TS}"
+            echo "- **Remote:** origin (${REMOTE_URL})"
+            echo "- **Commit:** \`${COMMIT_SHA}\`"
+            if [ "${APPLIED_COUNT:-0}" -gt 0 ]; then
+              echo "- **Code changes:** ${APPLIED_COUNT} patch(es) over ${REMEDIATION_FILES_COUNT} file(s) — Build verified: dotnet build passed"
+              echo "- **Build status:** ${BUILD_STATUS_REM}"
+              echo
+              echo "## Patched Source Files"
+              echo
+              if [ -n "$APPLIED_PATHS_LIST" ]; then
+                printf '%s\n' "$APPLIED_PATHS_LIST" | sed 's/^/- `/; s/$/`/'
+              else
+                printf '%s\n' "$PUSHED_FILES" | sed 's/^/- `/; s/$/`/'
+              fi
+              echo
+              echo "## All Files Pushed"
+              echo
+              printf '%s\n' "$PUSHED_FILES" | sed 's/^/- `/; s/$/`/'
+            else
+              echo "- **Code changes:** none (remediation step reported: ${BUILD_STATUS_REM}; only the assessment report is committed)"
+              echo
+              echo "## Files Pushed"
+              echo
+              printf '%s\n' "$PUSHED_FILES" | sed 's/^/- `/; s/$/`/'
+            fi
+          } > "$PUSH_REPORT"
+
+          echo "Pushed: $NEW_BRANCH @ $COMMIT_SHA"
+          echo "branch=${NEW_BRANCH}" >> "$GITHUB_OUTPUT"
+          echo "commit=${COMMIT_SHA}"   >> "$GITHUB_OUTPUT"
+
+      - name: Upload git push report
+        if: always() && hashFiles(env.PUSH_REPORT) != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: git-push-report
+          path: ${{ env.PUSH_REPORT }}
+          retention-days: 90
+
+      - name: Commit assessment report back to trigger branch
+        if: always() && (hashFiles(env.ASSESSMENT_REPORT) != '' || hashFiles(env.REMEDIATION_REPORT) != '')
+        run: |
+          set -euo pipefail
+          git config user.name  "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          TRIGGER_BRANCH="${GITHUB_REF_NAME}"
+          if [ -z "$TRIGGER_BRANCH" ] || [ "$TRIGGER_BRANCH" = "null" ]; then
+            echo "::error::GITHUB_REF_NAME is empty — cannot determine trigger branch."
+            exit 1
+          fi
+
+          case "$TRIGGER_BRANCH" in
+            feature/vulnerability_SB_NVD_6_steps_[0-9]*_*)
+              echo "::error::Refusing to push report updates to a chain step branch: $TRIGGER_BRANCH"
+              exit 1
+              ;;
+            feature/safe-backup_[0-9]*_*)
+              echo "::error::Refusing to push report updates to a chain step branch: $TRIGGER_BRANCH"
+              exit 1
+              ;;
+          esac
+
+          git fetch origin "$TRIGGER_BRANCH" 2>/dev/null || true
+          git checkout "$TRIGGER_BRANCH"
+
+          git add -f "$ASSESSMENT_REPORT" 2>/dev/null || true
+          git add -f "$REMEDIATION_REPORT" 2>/dev/null || true
+          git add -f "$SECTIONS_DIR"/*.md 2>/dev/null || true
+          if git diff --cached --quiet; then
+            echo "No report changes to commit on $TRIGGER_BRANCH."
+          else
+            git commit -m "chore(security): refresh SECURITY_ASSESSMENT_REPORT.md + SECURE_REMEDIATION_REPORT.md [skip ci]"
+            git push origin "$TRIGGER_BRANCH"
+          fi
