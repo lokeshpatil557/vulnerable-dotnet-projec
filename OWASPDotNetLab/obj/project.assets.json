@@ -4091,19 +4091,19 @@
     ]
   },
   "packageFolders": {
-    "C:\\Users\\Lenovo\\.nuget\\packages\\": {}
+    "C:\\Users\\my pc\\.nuget\\packages\\": {}
   },
   "project": {
     "version": "1.0.0",
     "restore": {
-      "projectUniqueName": "C:\\Users\\Lenovo\\Desktop\\vulnerability remedation dot-net-application\\OWASPDotNetLab\\OWASPDotNetLab.csproj",
+      "projectUniqueName": "D:\\vulnerable-dotnet-projec\\OWASPDotNetLab\\OWASPDotNetLab.csproj",
       "projectName": "OWASPDotNetLab",
-      "projectPath": "C:\\Users\\Lenovo\\Desktop\\vulnerability remedation dot-net-application\\OWASPDotNetLab\\OWASPDotNetLab.csproj",
-      "packagesPath": "C:\\Users\\Lenovo\\.nuget\\packages\\",
-      "outputPath": "C:\\Users\\Lenovo\\Desktop\\vulnerability remedation dot-net-application\\OWASPDotNetLab\\obj\\",
+      "projectPath": "D:\\vulnerable-dotnet-projec\\OWASPDotNetLab\\OWASPDotNetLab.csproj",
+      "packagesPath": "C:\\Users\\my pc\\.nuget\\packages\\",
+      "outputPath": "D:\\vulnerable-dotnet-projec\\OWASPDotNetLab\\obj\\",
       "projectStyle": "PackageReference",
       "configFilePaths": [
-        "C:\\Users\\Lenovo\\AppData\\Roaming\\NuGet\\NuGet.Config"
+        "C:\\Users\\my pc\\AppData\\Roaming\\NuGet\\NuGet.Config"
       ],
       "originalTargetFrameworks": [
         "net8.0"
@@ -4121,6 +4121,9 @@
         "warnAsError": [
           "NU1605"
         ]
+      },
+      "restoreLockProperties": {
+        "restorePackagesWithLockFile": "true"
       },
       "restoreAuditProperties": {
         "enableAudit": "true",
