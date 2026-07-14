@@ -1,11 +1,11 @@
 # Risk Matrix
-
 | Severity | Count |
 | --- | --- |
-| Critical | 1 |
-| High | 3 |
-| Medium | 4 |
+| Critical | 3 |
+| High | 5 |
+| Medium | 2 |
 | Low | 2 |
+| Total | 12 |
 
-The risk matrix is based on the analysis of the provided VULN-IDs, which represent the identified vulnerabilities in the OWASPDotNetLab application. The severity of each vulnerability is determined by its potential impact on the application's security, and the count represents the number of vulnerabilities in each severity category.
+Methodology: The risk matrix is based on the severity and likelihood of the vulnerabilities identified in the OWASPDotNetLab application. The counts are derived from the VULN-IDs provided, which represent the actual vulnerabilities found in the application.
 ~~~
