@@ -38,7 +38,7 @@ namespace OWASPDotNetLab.Controllers
             if (user == null) return NotFound();
             return Ok(user);
         }
-
+// same as above but no authorization required, so anyone can enumerate the user table
         // VULNERABILITY:
         // CWE-639: Authorization Bypass Through User-Controlled Key (IDOR)
         // OWASP: A01:2021 - Broken Access Control
